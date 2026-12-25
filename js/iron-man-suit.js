@@ -100,10 +100,13 @@ export function buildIronManSuit(styleId = 'mk85') {
   const root = new THREE.Group();
   root.name = 'AEGISIronManSuit';
 
-  // Local +Z inside AEGIS titan.glb is BACK, so rotate body by Math.PI so chest/visor face +Z forward!
+  // Keep `body` in world-forward space (+Z = forward, +Y = up) so pitch/bank NEVER invert!
+  // Put the static Math.PI flip on `modelFlip` (since AEGIS titan.glb's local +Z is BACK).
   const body = new THREE.Group();
-  body.rotation.y = Math.PI;
   root.add(body);
+  const modelFlip = new THREE.Group();
+  modelFlip.rotation.y = Math.PI;
+  body.add(modelFlip);
 
   // Authentic 12-slot PBR WebGPU materials for AEGIS armor plates
   const finishProps = [
@@ -141,7 +144,7 @@ export function buildIronManSuit(styleId = 'mk85') {
   const glowCoreMat = slotMats[8];
 
   // Exact anatomical skeleton from aegis-ref/src/hero.js (meters!)
-  const pivot = makeJoint(body, 0, 1.035, 0);
+  const pivot = makeJoint(modelFlip, 0, 1.035, 0);
   const hip = makeJoint(pivot, 0, 0, 0);
   const spine = makeJoint(pivot, 0, 0.085, 0);
   const head = makeJoint(spine, 0, 0.612, -0.006);
@@ -262,17 +265,17 @@ export function buildIronManSuit(styleId = 'mk85') {
     return next;
   }
 
-  // Smooth articulated animation (Note: body is rotated PI on Y, so flight forward lean is negative X!)
+  // Smooth articulated animation in pure world-forward space (+Z = forward -> positive X pitch leans HEAD forward!)
   function animate(dt, elapsed, state) {
     const { flying, boosting, speed, vy, firingTimer } = state;
     const damp = Math.min(1, dt * 9);
 
     if (flying) {
       const fwd = Math.min(1, Math.abs(speed) / 42);
-      const targetPitch = boosting ? -1.26 : -(0.20 + fwd * 0.85);
+      const targetPitch = boosting ? 1.24 : 0.20 + fwd * 0.85;
       body.rotation.x += (targetPitch - body.rotation.x) * Math.min(1, dt * 8);
       pivot.position.y = 1.08 + Math.sin(elapsed * 4.5) * (boosting ? 0.025 : 0.07);
-      const bank = Math.max(-0.55, Math.min(0.55, (state.turnInput || 0) * (0.28 + fwd * 0.35)));
+      const bank = Math.max(-0.55, Math.min(0.55, -(state.turnInput || 0) * (0.28 + fwd * 0.35)));
       body.rotation.z += (bank - body.rotation.z) * damp;
 
       // Deploy dorsal air-brake flaps while flying / boosting!
@@ -281,8 +284,8 @@ export function buildIronManSuit(styleId = 'mk85') {
       scoopL.rotation.y = -flap * 0.6;
       scoopR.rotation.y = flap * 0.6;
 
-      // Heroic swept-back arms, or forward palm repulsor firing stance
-      const armPitch = firingTimer > 0 ? 1.55 + body.rotation.x * 0.6 : -0.32;
+      // Heroic swept-back arms in flight, or forward palm repulsor firing stance
+      const armPitch = firingTimer > 0 ? 1.55 - body.rotation.x * 0.6 : -0.32;
       limbL.arm.rotation.x += (armPitch - limbL.arm.rotation.x) * Math.min(1, dt * 12);
       limbR.arm.rotation.x += (armPitch - limbR.arm.rotation.x) * Math.min(1, dt * 12);
       limbL.arm.rotation.z = -0.18;
