@@ -51,6 +51,7 @@ export class PropsAndDamageSystem {
     this.criticalTimer = 0;
     this.smokeTimer = 0;
     this.carExplodedRecently = 0;
+    this.damagedTrafficCars = new Set(); // AI cars hit by player -> emit continuous hood smoke/fire until blown up!
 
     // 1. Spatial index of breakable lamps & trees
     this.propGrid = new Map();
@@ -346,6 +347,83 @@ export class PropsAndDamageSystem {
               }
             }
           }
+        }
+
+        // Hit AI Traffic Cars & Buses -> knockback, sparks, damage & hood SMOKE (explode on repeated blows!)
+        if (mode === 'car' || mode === 'cyclist') {
+          const trafficLists = [this.traffic?.cars, this.traffic?.buses];
+          for (const list of trafficLists) {
+            if (!list) continue;
+            for (let i = 0; i < list.length; i++) {
+              const tv = list[i];
+              if (!tv.edge || tv.x === undefined || tv.x > 90000) continue;
+              tv._hitCd = Math.max(0, (tv._hitCd || 0) - dt);
+              if (tv._hitCd > 0) continue;
+              const tdx = tv.x - px, tdz = tv.z - pz;
+              const dist = Math.hypot(tdx, tdz);
+              const hitDist = tv.bus ? 4.8 : 3.85;
+              if (dist < hitDist && dist > 0.01) {
+                tv._hitCd = 0.45;
+                const dmg = Math.min(0.45, Math.max(0.28, spd * 0.022));
+                tv._hitDamage = (tv._hitDamage || 0) + dmg;
+                tv._smokeTimer = 0;
+                this.damagedTrafficCars.add(tv);
+
+                // Sparks, crunch shake & slight slow/bump on player car!
+                const nx = tdx / dist, nz = tdz / dist;
+                const hitPt = new THREE.Vector3((px + tv.x) * 0.5, ent.position.y + 0.9, (pz + tv.z) * 0.5);
+                this.destruction.spawnSparks(hitPt, new THREE.Vector3(0, 1, 0), 12, 0xffd166, 16);
+                this.destruction.spawnSmoke(tv.x, 1.1, tv.z, 1.25, 3.6, 0x9ca3af, 0.95, 2.8);
+                tv.speed = Math.max(0, (tv.speed || 0) * 0.35);
+                ent.speed *= 0.78;
+                this.damageCarHood(Math.min(0.10, dmg * 0.25), 'crash');
+                this.onShake?.(0.32);
+                triggerHaptic(65, 210);
+                this.police.addHeat(0.22);
+
+                // If heavily battered (>= 1.0), explode the traffic car in a fiery blast!
+                if (tv._hitDamage >= 1.0) {
+                  this.destruction.spawnFireball(new THREE.Vector3(tv.x, 1.1, tv.z), tv.bus ? 11 : 8.5, 0xff5a12, 0.65);
+                  this.destruction.spawnShockwave(new THREE.Vector3(tv.x, 0.9, tv.z), tv.bus ? 16 : 12, 0xffaa44, 0.5);
+                  this.destruction.spawnRubble(new THREE.Vector3(tv.x, 1.0, tv.z), new THREE.Vector3(0, 1, 0), 6, 1.2, 0.75);
+                  this.damagedTrafficCars.delete(tv);
+                  tv.edge = null;
+                  tv.speed = 0;
+                  tv.x = 99999;
+                  tv.z = 99999;
+                  tv._hitDamage = 0;
+                  this.police.addHeat(0.65);
+                  this.onToast?.('💥 VEHICLE WRECKED! +★', '#ff5a1a', 1700);
+                } else if (tv._hitDamage >= 0.55) {
+                  this.onToast?.('🔥 CAR ON FIRE!', '#ff7828', 1200);
+                } else {
+                  this.onToast?.('💨 CAR DAMAGED & SMOKING!', '#fde047', 1100);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 1b. Continuous smoke & fire plumes rising from every damaged AI traffic car!
+    for (const tv of this.damagedTrafficCars) {
+      if (!tv.edge || tv.x > 90000) {
+        this.damagedTrafficCars.delete(tv);
+        continue;
+      }
+      tv._smokeTimer = (tv._smokeTimer || 0) - dt;
+      if (tv._smokeTimer <= 0) {
+        const heavy = (tv._hitDamage || 0) >= 0.55;
+        tv._smokeTimer = heavy ? 0.09 : 0.16;
+        const hx = tv.x + Math.sin(tv.yaw || 0) * 1.45;
+        const hz = tv.z + Math.cos(tv.yaw || 0) * 1.45;
+        this.destruction.spawnSmoke(
+          hx, 1.05, hz,
+          heavy ? 1.2 : 0.85, heavy ? 4.4 : 3.0, heavy ? 0x1f1c1a : 0xd0d5db, heavy ? 1.2 : 0.9, 3.2
+        );
+        if (heavy && Math.random() < 0.45) {
+          this.destruction.spawnSparks(new THREE.Vector3(hx, 1.15, hz), new THREE.Vector3(0, 1, 0), 3, 0xff6a1a, 6);
         }
       }
     }

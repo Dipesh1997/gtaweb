@@ -202,6 +202,7 @@ export class PoliceSystem {
     visual.group.position.set(sx, sy, sz);
     this.group.add(visual.group);
 
+    const idx = this.units.length;
     this.units.push({
       alive: true,
       air: isAir,
@@ -213,11 +214,16 @@ export class PoliceSystem {
       rotor: visual.rotor || null,
       x: sx, y: sy, z: sz,
       vx: 0, vz: 0,
-      heading: 0,
+      heading: Math.atan2(playerPos.x - sx, playerPos.z - sz),
       hp: isAir ? 130 : 95,
+      maxHp: isAir ? 130 : 95,
       radius: isAir ? 3.2 : 2.6,
+      orbitDir: idx % 2 === 0 ? 1 : -1,
+      orbitRadius: isAir ? 26 + (idx % 2) * 8 : 10.5 + (idx % 3) * 3.0,
+      smokeTimer: 0,
       fireCooldown: 1.5 + Math.random() * 1.5,
-      ramCooldown: 0
+      ramCooldown: 0,
+      ramPassTimer: 2.0 + Math.random() * 2.0
     });
   }
 
@@ -284,21 +290,62 @@ export class PoliceSystem {
         continue;
       }
 
-      const desiredSpeed = u.air
+      const inVehicle = this.controller.activeMode === 'car' || this.controller.activeMode === 'cyclist' || this.controller.activeMode === 'boat';
+      const safeD = Math.max(0.01, dH);
+      const rx = dx / safeD, rz = dz / safeD; // unit vector toward player
+      // Tangent vector so police cruisers smoothly REVOLVE around the player instead of spinning in place!
+      const dirSign = u.orbitDir || 1;
+      const tx = -rz * dirSign, tz = rx * dirSign;
+
+      let steerX = rx, steerZ = rz;
+      let speedMul = 1.0;
+      u.ramPassTimer = Math.max(0, (u.ramPassTimer || 0) - dt);
+      const wantRamPass = !u.air && inVehicle && u.ramCooldown <= 0 && dH < 32 && u.ramPassTimer <= 0;
+
+      if (u.air) {
+        // Choppers orbit overhead at orbitRadius
+        const err = Math.max(-0.9, Math.min(0.9, (dH - u.orbitRadius) / 14));
+        steerX = tx * 0.85 + rx * err;
+        steerZ = tz * 0.85 + rz * err;
+      } else if (wantRamPass) {
+        // Aggressive ramming intercept pass toward player vehicle!
+        steerX = rx;
+        steerZ = rz;
+        speedMul = 1.15;
+      } else if (dH < u.orbitRadius + 10) {
+        // Smooth circular revolving patrol around the player — always moving forward along the tangent!
+        const err = Math.max(-0.85, Math.min(0.85, (dH - u.orbitRadius) / 7.5));
+        steerX = tx + rx * err;
+        steerZ = tz + rz * err;
+        speedMul = 0.72;
+      }
+
+      const desiredSpeed = (u.air
         ? Math.min(44, 24 + this.stars * 4)
-        : Math.min(34, 15 + this.stars * 3.8);
-      const targetHeading = Math.atan2(dx, dz);
+        : Math.min(34, 15 + this.stars * 3.8)) * speedMul;
+      const targetHeading = Math.atan2(steerX, steerZ);
       let diff = targetHeading - u.heading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      u.heading += Math.max(-dt * 2.8, Math.min(dt * 2.8, diff));
+      const turnRate = wantRamPass ? 3.6 : 2.9;
+      u.heading += Math.max(-dt * turnRate, Math.min(dt * turnRate, diff));
 
-      const inVehicle = this.controller.activeMode === 'car' || this.controller.activeMode === 'cyclist' || this.controller.activeMode === 'boat';
-      const stopDist = u.air ? 22 : (inVehicle ? 0.0 : 4.5);
-      const moveFactor = dH > stopDist ? 1 : 0.25;
       const nx = Math.sin(u.heading), nz = Math.cos(u.heading);
-      u.vx += (nx * desiredSpeed * moveFactor - u.vx) * Math.min(1, dt * 3.8);
-      u.vz += (nz * desiredSpeed * moveFactor - u.vz) * Math.min(1, dt * 3.8);
+      u.vx += (nx * desiredSpeed - u.vx) * Math.min(1, dt * 3.8);
+      u.vz += (nz * desiredSpeed - u.vz) * Math.min(1, dt * 3.8);
+
+      // Smoke plume when police car has taken hits/ram damage!
+      if (!u.air && u.hp < (u.maxHp || 95) * 0.85) {
+        u.smokeTimer = (u.smokeTimer || 0) - dt;
+        if (u.smokeTimer <= 0) {
+          u.smokeTimer = u.hp < (u.maxHp || 95) * 0.45 ? 0.08 : 0.14;
+          const dark = u.hp < (u.maxHp || 95) * 0.45;
+          this.destruction.spawnSmoke(
+            u.x + Math.sin(u.heading) * 1.4, u.y + 1.0, u.z + Math.cos(u.heading) * 1.4,
+            dark ? 1.15 : 0.75, dark ? 4.2 : 2.8, dark ? 0x1e1c1a : 0xcbd5e1, dark ? 1.2 : 0.85, 3.2
+          );
+        }
+      }
 
       u.x += u.vx * dt;
       u.z += u.vz * dt;
@@ -333,7 +380,8 @@ export class PoliceSystem {
       if (!u.air && u.ramCooldown <= 0 && inVehicle && dV < 3.5) {
         const minHitDist = this.controller.activeMode === 'cyclist' ? 3.4 : 4.35;
         if (dH < minHitDist && dH > 0.01) {
-          u.ramCooldown = 0.65;
+          u.ramCooldown = 1.6;
+          u.ramPassTimer = 3.2; // swing back out into a wide revolving pass after impact!
           const pushX = dx / dH;
           const pushZ = dz / dH;
           const relSpeed = Math.max(8, Math.hypot(u.vx, u.vz) + Math.abs(entity.speed || 0) * 0.45);
