@@ -103,7 +103,7 @@ function driveSpeed(speed, throttle, dt, drive) {
 }
 
 // Walking surface for the player's pedestrian (its rig samples it around its feet)
-const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, 'person');
+const personGround = (controllers, x, z) => controllers.getPersonSupportY(x, z);
 
 function collisionBody(mode, radius, heading, margin = 0) {
   const car = mode === 'car';
@@ -111,6 +111,7 @@ function collisionBody(mode, radius, heading, margin = 0) {
   const hx = 0.86 + margin, hz = 2.18 + margin;
   return {
     car, sin, cos, hx, hz, radius: radius + margin,
+    roofWalk: mode === 'person',
     extX: car ? Math.abs(cos) * hx + Math.abs(sin) * hz : radius + margin,
     extZ: car ? Math.abs(sin) * hx + Math.abs(cos) * hz : radius + margin,
     bottom: mode === 'helicopter' ? -0.25 : 0,
@@ -122,7 +123,8 @@ function collisionBody(mode, radius, heading, margin = 0) {
 // Walking/cycling/flying use circles; cars use oriented rectangles.
 function buildingContact(c, x, y, z, body, contact) {
   if (c._destroyed) return false;
-  if (y + body.bottom >= c.maxY || y + body.top <= (c.minY ?? 0)) return false;
+  const topForgive = body.roofWalk ? 0.38 : 0;
+  if (y + body.bottom >= c.maxY - topForgive || y + body.top <= (c.minY ?? 0)) return false;
   if (x + body.extX <= c.minX || x - body.extX >= c.maxX || z + body.extZ <= c.minZ || z - body.extZ >= c.maxZ) return false;
   if (c.polygon) return polygonContact(c.polygon, x, z, body, contact);
   const o = c.obb;
@@ -1122,23 +1124,41 @@ class ThirdPersonControllerManager {
     return ent.flying;
   }
 
-  // Finds exact highest intact surface directly beneath (x, z) — building rooftop, lawn, sidewalk, or road!
+  // Finds exact highest intact surface directly beneath (x, z) — building rooftop (AABB, OBB & polygon!),
+  // elevated railway platform, lawn, sidewalk, or road!
   findLandingY(x, z, fromY = 400) {
     let bestY = this.getGroundHeight(x, z, 'person');
     const railY = getRailwaySurfaceHeight(x, z, fromY);
     if (railY > bestY) bestY = railY;
-    const near = this.nearColliders(x, z, 2.5);
+    const probe = this._roofProbe ??= {
+      car: false, sin: 0, cos: 1, hx: 0, hz: 0,
+      radius: 0.42, extX: 0.42, extZ: 0.42, bottom: 0, top: 0.4, roofWalk: false
+    };
+    const hitOut = this._roofHit ??= { nx: 0, nz: 0, depth: 0 };
+    const near = this.nearColliders(x, z, 1.5);
     for (let i = 0; i < near.length; i++) {
       const c = near[i];
       if (!c || c._destroyed) continue;
-      if (x >= c.minX && x <= c.maxX && z >= c.minZ && z <= c.maxZ) {
-        const top = c.maxY ?? 0;
-        if (top <= fromY + 1.5 && top > bestY) {
-          bestY = top;
-        }
+      const top = c.maxY ?? 0;
+      if (top <= bestY || top > fromY + 1.5) continue;
+      // Fast reject outside AABB, then exact footprint test for rotated OBB / polygon roofs!
+      if (x + 0.42 < c.minX || x - 0.42 > c.maxX || z + 0.42 < c.minZ || z - 0.42 > c.maxZ) continue;
+      const testY = Math.max((c.minY ?? 0) + 0.05, top - 0.15);
+      if (buildingContact(c, x, testY, z, probe, hitOut)) {
+        bestY = top;
       }
     }
     return bestY;
+  }
+
+  // Exact surface height beneath the player's feet (uses rooftops & elevated platforms when above ground!)
+  getPersonSupportY(x, z) {
+    const groundY = this.getGroundHeight(x, z, 'person');
+    const p = this.entities?.person;
+    if (p && (p._onRoof || p.position.y > groundY + 0.55)) {
+      return Math.max(groundY, this.findLandingY(x, z, p.position.y + 1.6));
+    }
+    return groundY;
   }
 
   exitActiveVehicle() {
@@ -1454,7 +1474,7 @@ class ThirdPersonControllerManager {
       if (this.activeMode === 'person' || dx * dx + dz * dz <= maxDistSq) {
         p._charHidden = false;
         if (p.mesh) p.mesh.visible = true;
-        const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+        const groundY = this.getPersonSupportY(p.position.x, p.position.z);
         const air = p.position.y - groundY;
         const jumpAir = p.jumping ? Math.max(0.006, air) : p.jumpPrep > 0 ? -(1 - p.jumpPrep / 0.085) : air > 0.3 ? air : 0;
         if (p.shadow) {
@@ -1683,6 +1703,10 @@ class ThirdPersonControllerManager {
     }
 
     const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+    const supportY = (p._onRoof || p.position.y > groundY + 0.55)
+      ? Math.max(groundY, this.findLandingY(p.position.x, p.position.z, p.position.y + 1.6))
+      : groundY;
+    p._onRoof = supportY > groundY + 0.45;
     const inWater = !p._onRoof && groundY <= WATER_Y + 0.06;
     p.swimming = inWater;
     if (inWater) {
@@ -1695,8 +1719,6 @@ class ThirdPersonControllerManager {
       p.jumpPrep = 0;
       return;
     }
-    const supportY = p._onRoof ? Math.max(groundY, this.findLandingY(p.position.x, p.position.z, p.position.y + 1.2)) : groundY;
-    if (p._onRoof && supportY <= groundY + 0.5) p._onRoof = false;
     const effectiveGround = supportY;
     const JumpLeadTime = 0.085;
     if (this.keys.up && p.position.y <= effectiveGround + 0.02 && !p.jumping && !(p.jumpPrep > 0)) {
