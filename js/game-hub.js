@@ -376,6 +376,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     onSelectMode: (m) => onSelectMode?.(m),
     onToast: showToast
   });
+  simulator.setTrafficSystem(trafficSystem);
 
   function setRailwaySystem(rs) {
     railwayRef = rs;

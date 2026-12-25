@@ -349,39 +349,49 @@ export class PropsAndDamageSystem {
           }
         }
 
-        // Hit AI Traffic Cars & Buses -> knockback, sparks, damage & hood SMOKE (explode on repeated blows!)
-        if (mode === 'car' || mode === 'cyclist') {
-          const trafficLists = [this.traffic?.cars, this.traffic?.buses];
-          for (const list of trafficLists) {
-            if (!list) continue;
-            for (let i = 0; i < list.length; i++) {
-              const tv = list[i];
-              if (!tv.edge || tv.x === undefined || tv.x > 90000) continue;
-              tv._hitCd = Math.max(0, (tv._hitCd || 0) - dt);
-              if (tv._hitCd > 0) continue;
-              const tdx = tv.x - px, tdz = tv.z - pz;
-              const dist = Math.hypot(tdx, tdz);
-              const hitDist = tv.bus ? 4.8 : 3.85;
-              if (dist < hitDist && dist > 0.01) {
-                tv._hitCd = 0.45;
-                const dmg = Math.min(0.45, Math.max(0.28, spd * 0.022));
+        // Hit AI Traffic Cars & Buses -> SOLID physical separation (never pass through!), knockback, sparks, damage & hood SMOKE!
+      }
+      // Solid vehicle-to-vehicle collision works at ALL speeds (even when an AI car hits your parked car/bike!)
+      if (mode === 'car' || mode === 'cyclist') {
+        const px = ent.position.x, pz = ent.position.z;
+        const trafficLists = [this.traffic?.cars, this.traffic?.buses];
+        for (const list of trafficLists) {
+          if (!list) continue;
+          for (let i = 0; i < list.length; i++) {
+            const tv = list[i];
+            if (!tv.edge || tv.x === undefined || tv.x > 90000) continue;
+            tv._hitCd = Math.max(0, (tv._hitCd || 0) - dt);
+            const tdx = tv.x - px, tdz = tv.z - pz;
+            const dist = Math.hypot(tdx, tdz);
+            const hitDist = tv.bus ? (mode === 'cyclist' ? 3.8 : 4.7) : (mode === 'cyclist' ? 2.9 : 3.9);
+            if (dist < hitDist && dist > 0.001) {
+              const nx = tdx / dist, nz = tdz / dist;
+              const overlap = hitDist - dist + 0.08;
+              // Physically push BOTH vehicles apart so Apex V12, Street Sedan & Super Moto NEVER ghost through traffic!
+              ent.position.x -= nx * overlap * 0.58;
+              ent.position.z -= nz * overlap * 0.58;
+              tv.x += nx * overlap * 0.48;
+              tv.z += nz * overlap * 0.48;
+              if (ent.mesh) { ent.mesh.position.x = ent.position.x; ent.mesh.position.z = ent.position.z; }
+
+              const relSpd = Math.max(spd, Math.abs(tv.speed || 0));
+              if (tv._hitCd <= 0 && relSpd >= 1.6) {
+                tv._hitCd = 0.42;
+                const dmg = Math.min(0.45, Math.max(0.28, relSpd * 0.022));
                 tv._hitDamage = (tv._hitDamage || 0) + dmg;
                 tv._smokeTimer = 0;
                 this.damagedTrafficCars.add(tv);
 
-                // Sparks, crunch shake & slight slow/bump on player car!
-                const nx = tdx / dist, nz = tdz / dist;
                 const hitPt = new THREE.Vector3((px + tv.x) * 0.5, ent.position.y + 0.9, (pz + tv.z) * 0.5);
                 this.destruction.spawnSparks(hitPt, new THREE.Vector3(0, 1, 0), 12, 0xffd166, 16);
                 this.destruction.spawnSmoke(tv.x, 1.1, tv.z, 1.25, 3.6, 0x9ca3af, 0.95, 2.8);
-                tv.speed = Math.max(0, (tv.speed || 0) * 0.35);
-                ent.speed *= 0.78;
+                tv.speed = Math.max(0, (tv.speed || 0) * 0.25);
+                ent.speed *= 0.65;
                 this.damageCarHood(Math.min(0.10, dmg * 0.25), 'crash');
                 this.onShake?.(0.32);
                 triggerHaptic(65, 210);
                 this.police.addHeat(0.22);
 
-                // If heavily battered (>= 1.0), explode the traffic car in a fiery blast!
                 if (tv._hitDamage >= 1.0) {
                   this.destruction.spawnFireball(new THREE.Vector3(tv.x, 1.1, tv.z), tv.bus ? 11 : 8.5, 0xff5a12, 0.65);
                   this.destruction.spawnShockwave(new THREE.Vector3(tv.x, 0.9, tv.z), tv.bus ? 16 : 12, 0xffaa44, 0.5);
@@ -399,6 +409,9 @@ export class PropsAndDamageSystem {
                 } else {
                   this.onToast?.('💨 CAR DAMAGED & SMOKING!', '#fde047', 1100);
                 }
+              } else {
+                // Low-speed bump still halts ghosting cleanly
+                ent.speed *= 0.85;
               }
             }
           }

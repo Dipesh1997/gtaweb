@@ -536,16 +536,17 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       return m;
     };
     playerMover = null;
-    if (player.active && activeMode === 'car' && playerEntity.chassisPivot) {
+    if (player.active && (activeMode === 'car' || activeMode === 'cyclist')) {
       const m = playerMover = take();
-      const chassis = playerEntity.chassisPivot;
-      m.x = player.x; m.z = player.z; m.y = playerEntity.position.y + chassis.position.y;
+      const chassis = activeMode === 'car' ? playerEntity.chassisPivot : playerEntity.leanPivot;
+      m.x = player.x; m.z = player.z; m.y = playerEntity.position.y + (chassis ? chassis.position.y : 0);
       m.heading = playerEntity.heading || 0;
       m.vx = player.vx; m.vz = player.vz;
       m.yawRate = playerEntity.angularVel || 0;
-      m.pitch = chassis.rotation.x; m.roll = chassis.rotation.z;
+      m.pitch = chassis ? chassis.rotation.x : 0;
+      m.roll = chassis ? chassis.rotation.z : 0;
       m.shape = shapeOf('taxi');
-      m.mass = 1700;
+      m.mass = activeMode === 'car' ? 1700 : 420;
       m.ref = playerEntity;
       m.knocks = true;
     }

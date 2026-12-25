@@ -892,8 +892,8 @@ async function initApp() {
       dt,
       elapsed,
       cameraSystem.currentPos,
-      simRunning ? null : controllerManager.getActiveEntity(),
-      simRunning ? 'sim' : controllerManager.activeMode,
+      controllerManager.getActiveEntity(),
+      controllerManager.activeMode,
       cameraSystem.camera
     );
     if (!GFX.skipHighwayTraffic) {

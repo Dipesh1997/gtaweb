@@ -108,6 +108,7 @@ export class CitySimulator {
     this.onSelectMode = onSelectMode;
     this.onToast = onToast;
     this.railway = null;
+    this.traffic = null;
 
     this.active = false;
     this.elapsed = 0;
@@ -124,6 +125,42 @@ export class CitySimulator {
 
   setRailwaySystem(rs) {
     this.railway = rs;
+  }
+
+  setTrafficSystem(ts) {
+    this.traffic = ts;
+  }
+
+  // Keep SIM cars/bike completely crash-free & clip-free by gently yielding/clearing nearby lane traffic!
+  _clearSimCorridor(x, z, heading, dt) {
+    if (!this.traffic) return;
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    const rx = fz, rz = -fx;
+    for (const list of [this.traffic.cars, this.traffic.buses]) {
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const tv = list[i];
+        if (!tv.edge || tv.x === undefined || tv.x > 90000) continue;
+        const dx = tv.x - x, dz = tv.z - z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 30 * 30) continue;
+        const fwd = dx * fx + dz * fz;
+        const lat = dx * rx + dz * rz;
+        if (fwd > -7 && fwd < 22 && Math.abs(lat) < 4.4) {
+          // Smoothly slow & nudge the AI vehicle cleanly aside so zero crashes or overlaps occur in SIM!
+          tv.speed = Math.max(0, (tv.speed || 0) - 24 * dt);
+          const sideSign = lat >= 0 ? 1 : -1;
+          const push = (4.6 - Math.abs(lat)) * Math.min(1, dt * 6.5);
+          tv.x += rx * sideSign * push;
+          tv.z += rz * sideSign * push;
+          // If still very close inside the bumper box, push it gently clear back/ahead out of the path
+          if (Math.abs(fwd) < 5.2 && Math.abs(lat) < 2.8) {
+            tv.x += rx * sideSign * 3.8;
+            tv.z += rz * sideSign * 3.8;
+          }
+        }
+      }
+    }
   }
 
   _veh(id) {
@@ -247,7 +284,12 @@ export class CitySimulator {
       im.flying = true;
       this.onSelectMode?.('ironman');
     } else if (idx === 6) {
-      cm.applyGarageVehicle(this._veh('heli'));
+      const heli = cm.applyGarageVehicle(this._veh('heli'));
+      if (heli?.mesh) {
+        heli.mesh.visible = true;
+        heli.mesh.frustumCulled = false;
+        heli.mesh.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+      }
       this.onSelectMode?.('helicopter');
     } else if (idx === 7) {
       this.onSelectMode?.('person');
@@ -300,26 +342,29 @@ export class CitySimulator {
       this._driveEntity(cm.entities.person, x, gy, z, h, 5.2);
       this._setTopSideCam(x, gy, z, h, 5.6, 3.2, 0.92, t * 0.45, 0.22, 1.0, true, dt);
     } else if (cIdx === 1) {
-      // 9–16s: Apex V12 (sports-car.glb) smooth RIGHT turn 5th Ave -> E 39th St with spinning wheels!
+      // 9–16s: Apex V12 (sports-car.glb) smooth RIGHT turn 5th Ave -> E 39th St with spinning wheels & crash avoidance!
       const u = (t - 9) / 7;
       const pt = ROUTE_CAR1(u);
       const gy = cm.getGroundHeight(pt.x, pt.z, 'car');
       this._driveEntity(cm.entities.car, pt.x, gy, pt.z, pt.heading, 21);
+      this._clearSimCorridor(pt.x, pt.z, pt.heading, dt);
       this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.6, 3.8, 0.85, t * 0.55, 0.18, 1.8, false, dt);
     } else if (cIdx === 2) {
-      // 16–23s: Street Sedan (sedan-car.glb) smooth LEFT turn E 39th St -> Madison Ave with spinning wheels!
+      // 16–23s: Street Sedan (sedan-car.glb) smooth LEFT turn E 39th St -> Madison Ave with spinning wheels & crash avoidance!
       const u = (t - 16) / 7;
       const pt = ROUTE_CAR2(u);
       const gy = cm.getGroundHeight(pt.x, pt.z, 'car');
       this._driveEntity(cm.entities.car, pt.x, gy, pt.z, pt.heading, 18);
+      this._clearSimCorridor(pt.x, pt.z, pt.heading, dt);
       this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.8, 4.0, 0.95, t * 0.55, 0.18, 1.8, false, dt);
     } else if (cIdx === 3) {
-      // 23–31s: Super Moto (motorcycle.glb) smooth LEFT turn Madison Ave -> E 40th St!
+      // 23–31s: Super Moto (motorcycle.glb) smooth LEFT turn Madison Ave -> E 40th St with crash avoidance!
       const u = (t - 23) / 8;
       const pt = ROUTE_MOTO(u);
       const gy = cm.getGroundHeight(pt.x, pt.z, 'cyclist');
       const b = cm.entities.cyclist;
       this._driveEntity(b, pt.x, gy, pt.z, pt.heading, 19);
+      this._clearSimCorridor(pt.x, pt.z, pt.heading, dt);
       this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 5.6, 2.8, 0.85, t * 0.5, 0.2, 1.2, false, dt);
     } else if (cIdx === 4) {
       // 31–35.5s: AEGIS Iron Man Mk 85 soaring & weaving in wide-open Central Park sky
@@ -345,28 +390,26 @@ export class CitySimulator {
       this._setTopSideCam(x, y, z, h, 10.2, 5.8, 0.9, t * 0.55, 0.2, 1.6, false, dt);
     } else if (cIdx === 6) {
       // 40–50s (FULL 10 SECONDS!): Slow silky-smooth helicopter sweep covering ALL of Beach Island -> Channel -> Far Island!
+      // Camera locks directly onto the helicopter so it stays ALWAYS visible in frame across the entire 10s!
       const u = Math.max(0, Math.min(1, (t - 40) / 10.0));
       const pt = HELI_BEACH_PATH.getPoint(u);
       const tan = HELI_BEACH_PATH.getTangent(u);
       const h = Math.atan2(tan.x, tan.z);
-      this._driveEntity(cm.entities.helicopter, pt.x, pt.y, pt.z, h, 28);
-      // Camera gracefully tracks from the sunny side looking inward across the chopper onto Beach, Buoys & Far Island!
-      const lookTargetX = u < 0.45 ? 1965 : u < 0.65 ? 2095 : 2210;
-      const lookTargetZ = 1400;
-      const sideX = pt.x - Math.sin(h) * 12 - Math.cos(h) * 20;
-      const sideZ = pt.z - Math.cos(h) * 12 + Math.sin(h) * 20;
-      this._targetCamPos.set(sideX, pt.y + 11.5, sideZ);
-      this._targetCamLook.set(
-        pt.x * 0.55 + lookTargetX * 0.45,
-        Math.max(1.5, pt.y * 0.45 + 0.5),
-        pt.z * 0.55 + lookTargetZ * 0.45
-      );
+      const heli = cm.entities.helicopter;
+      if (heli?.mesh) heli.mesh.visible = true;
+      this._driveEntity(heli, pt.x, pt.y, pt.z, h, 28);
+      // Camera stays cleanly behind & to the sunlit side, aiming straight AT the helicopter with islands below!
+      const camX = pt.x - Math.sin(h) * 18 - Math.cos(h) * 14;
+      const camZ = pt.z - Math.cos(h) * 18 + Math.sin(h) * 14;
+      const camY = pt.y + 8.5 + Math.sin(u * Math.PI * 2) * 1.2;
+      this._targetCamPos.set(camX, camY, camZ);
+      this._targetCamLook.set(pt.x + Math.sin(h) * 1.8, pt.y + 0.4, pt.z + Math.cos(h) * 1.8);
       if (this._camSnapNext || !this._hasCam) {
         this._camPos.copy(this._targetCamPos);
         this._camLook.copy(this._targetCamLook);
         this._camSnapNext = false;
       } else {
-        const k = 1 - Math.exp(-dt * 4.2);
+        const k = 1 - Math.exp(-dt * 8.0);
         this._camPos.lerp(this._targetCamPos, k);
         this._camLook.lerp(this._targetCamLook, k);
       }
