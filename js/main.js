@@ -669,6 +669,16 @@ async function initApp() {
       spawnZ: beachSystem.spawn.z,
       spawnYaw: beachSystem.spawn.heading,
       radius: beachSystem.radius
+    },
+    farIsland: {
+      name: 'Far Island',
+      sub: 'Swim or Boat East from Beach (~150m)',
+      x: beachSystem.farIsland.center.x,
+      z: beachSystem.farIsland.center.z,
+      spawnX: beachSystem.farIsland.spawn.x,
+      spawnZ: beachSystem.farIsland.spawn.z,
+      spawnYaw: beachSystem.farIsland.spawn.heading,
+      radius: beachSystem.farIsland.radius
     }
   }));
 

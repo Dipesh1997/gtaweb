@@ -15,8 +15,10 @@ const CHAPTERS = [
   { start: 24, end: 33, label: '🏍️ Super Moto · Left Turn on E 40th' },
   { start: 33, end: 37, label: '🤖 Iron Man Mk 85 · Sky Flight' },
   { start: 37, end: 41, label: '🦾 Iron Man Stealth · Boost Run' },
-  { start: 41, end: 50, label: '🚁 Tactical Chopper · Beach Island' },
-  { start: 50, end: 60, label: '🚆 Bullet Train · Flatiron → Grand 38th' }
+  { start: 41, end: 48, label: '🚁 Tactical Chopper · Beach Island' },
+  { start: 48, end: 50, label: '🏝️ Tactical Chopper · Far Island' },
+  { start: 50, end: 57, label: '🚆 Bullet Train · Flatiron → Grand 38th' },
+  { start: 57, end: 60, label: '🛗 Elevator Down · Grand 38th St' }
 ];
 
 // Build smooth arc-length path with rounded intersection corner fillets (real turning curves!)
@@ -92,6 +94,7 @@ export class CitySimulator {
     this.elapsed = 0;
     this.lastChapter = -1;
     this.trainStarted = false;
+    this.elevStarted = false;
     this._camPos = new THREE.Vector3();
     this._camLook = new THREE.Vector3();
     this._hasCam = false;
@@ -141,8 +144,11 @@ export class CitySimulator {
   }
 
   _placeAtOpenRoad() {
-    // Open ground-level road area around 5th Ave & E 38th St (NOT on the elevated train station!)
-    const ox = 3.2, oz = 342.0, oh = Math.PI;
+    // Open ground-level road right outside Grand 38th St station elevator exit (5th Ave & E 38th St)!
+    const st0 = this.railway?.stations?.[0];
+    const ox = st0 ? st0.elevOutX : 3.2;
+    const oz = st0 ? st0.elevOutZ : 342.0;
+    const oh = st0 ? st0.yaw : Math.PI;
     this.onSelectMode?.('person');
     const p = this.cm.entities.person;
     const gy = this.cm.getGroundHeight(ox, oz, 'person');
@@ -156,10 +162,12 @@ export class CitySimulator {
   start() {
     if (this.active) return;
     if (this.railway?.getRideState?.()) this.railway.skipRide();
+    if (this.railway?.getElevatorState?.()) this.railway.skipElevator();
     this.active = true;
     this.elapsed = 0;
     this.lastChapter = -1;
     this.trainStarted = false;
+    this.elevStarted = false;
     this._hasCam = false;
     this._enterChapter(0);
     this.onToast?.('SIMULATION STARTED · 60S TOUR', '#a78bfa', 2200);
@@ -170,10 +178,12 @@ export class CitySimulator {
     this.active = false;
     this._hasCam = false;
     if (this.trainStarted && this.railway?.getRideState?.()) this.railway.skipRide();
+    if (this.elevStarted && this.railway?.getElevatorState?.()) this.railway.skipElevator();
     this.trainStarted = false;
+    this.elevStarted = false;
     this._placeAtOpenRoad();
     this.cam.resetForTeleport();
-    this.onToast?.(completed ? 'SIMULATION COMPLETE!' : 'SIMULATION STOPPED', '#a78bfa', 2200);
+    this.onToast?.(completed ? 'EXITED TO OPEN ROAD · SIM COMPLETE!' : 'SIMULATION STOPPED', '#a78bfa', 2200);
   }
 
   _enterChapter(idx) {
@@ -209,13 +219,31 @@ export class CitySimulator {
       cm.applyGarageVehicle(this._veh('heli'));
       this.onSelectMode?.('helicopter');
     } else if (idx === 7) {
+      // Continue flying the chopper smoothly out toward Far Island!
+      this.onSelectMode?.('helicopter');
+    } else if (idx === 8) {
       this.onSelectMode?.('person');
       const p = cm.entities.person;
       if (p?.mesh) p.mesh.visible = false;
       this.trainStarted = true;
       this._hasCam = false;
+      // 7-second Bullet Train ride (cut 3s from 10s to make room for Elevator Down!)
       this.railway?.startRideFromStation?.(3 /* Flatiron 23rd St -> Grand 38th St */, {
+        duration: 7.0,
         onArrive: () => {}
+      });
+    } else if (idx === 9) {
+      // Ensure train finishes cleanly before descending Grand 38th St station elevator to the open road!
+      if (this.railway?.getRideState?.()) this.railway.skipRide();
+      this.trainStarted = false;
+      this.elevStarted = true;
+      this._hasCam = false;
+      this.onSelectMode?.('person');
+      const p = cm.entities.person;
+      if (p?.mesh) p.mesh.visible = false;
+      this.railway?.rideElevator?.(0 /* Grand 38th St */, 'down', {
+        duration: 3.0,
+        onComplete: () => {}
       });
     }
   }
@@ -288,10 +316,10 @@ export class CitySimulator {
       this._driveEntity(im, x, y, z, h, 52);
       this._setTopSideCam(x, y, z, h, 11.0, 6.6, 0.9, t * 0.8, 0.3, 1.6, false);
     } else if (cIdx === 6) {
-      // 41–50s: Tactical Chopper hovering & circling right above sunny East River Beach Island!
+      // 41–48s: Tactical Chopper hovering & circling right above sunny East River Beach Island!
       // Negative sideDist puts the camera on the outer side looking IN across the chopper onto the sand, palms, chairs & NPCs.
-      const u = (t - 41) / 9;
-      const ang = u * Math.PI * 1.1 - 0.5;
+      const u = (t - 41) / 7;
+      const ang = u * Math.PI * 0.95 - 0.5;
       const r = 28;
       const x = 1960 + Math.cos(ang) * r;
       const z = 1400 + Math.sin(ang) * r;
@@ -300,7 +328,26 @@ export class CitySimulator {
       this._driveEntity(cm.entities.helicopter, x, y, z, h, 18);
       this._setTopSideCam(x, y, z, h, -25, 13, -1.5, t * 0.55, 0.24, 2.0, false);
     } else if (cIdx === 7) {
-      // 50–60s: Elevated Bullet Train 10s slow left->right ride
+      // 48–50s (2s): Tactical Chopper swooping over Far Island across the turquoise channel!
+      const u = (t - 48) / 2;
+      const ease = Math.min(1, u * 2.2);
+      const ang = u * Math.PI * 0.6 - 0.9;
+      const r = 26;
+      const tx = 2210 + Math.cos(ang) * r;
+      const tz = 1400 + Math.sin(ang) * r;
+      const sx = 1960 + Math.cos(0.95 * Math.PI - 0.5) * 28;
+      const sz = 1400 + Math.sin(0.95 * Math.PI - 0.5) * 28;
+      const x = sx + (tx - sx) * ease;
+      const z = sz + (tz - sz) * ease;
+      const y = 21 + Math.sin(u * Math.PI) * 3.0;
+      const h = Math.atan2(2210 - x, 1400 - z) * (1 - ease) + Math.atan2(-Math.sin(ang), Math.cos(ang)) * ease;
+      this._driveEntity(cm.entities.helicopter, x, y, z, h, 28);
+      this._setTopSideCam(x, y, z, h, -24, 12, -1.6, t * 0.65, 0.2, 2.5, false);
+    } else if (cIdx === 8) {
+      // 50–57s (7s): Elevated Bullet Train left->right ride
+      this._hasCam = false;
+    } else if (cIdx === 9) {
+      // 57–60s (3s): Grand 38th St Elevator Down side-camera animation ending on open road!
       this._hasCam = false;
     }
   }
@@ -308,7 +355,7 @@ export class CitySimulator {
   getCamera() {
     if (!this.active) return null;
     if (this._hasCam) return { pos: this._camPos, look: this._camLook };
-    return this.railway?.getRideCamera?.() || null;
+    return this.railway?.getElevatorCamera?.() || this.railway?.getRideCamera?.() || null;
   }
 
   getState() {

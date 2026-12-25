@@ -600,6 +600,23 @@ class NYCMapSystem {
             // 1. Check Beach Island badge!
             const ov = this.overlaySource ? this.overlaySource() : null;
             const beach = ov?.beach;
+            const farIsl = ov?.farIsland;
+            if (farIsl) {
+              const fx = (farIsl.x - this.viewCenterX) * this.viewZoom + rect.width * 0.5;
+              const fy = (farIsl.z - this.viewCenterZ) * this.viewZoom + rect.height * 0.5;
+              if (Math.hypot(mx - fx, my - fy) <= 30 || (mx >= fx + 8 && mx <= fx + 125 && Math.abs(my - fy) <= 18)) {
+                this.promptTeleportConfirm({
+                  title: `🏝️ ${farIsl.name}`,
+                  sub: farIsl.sub,
+                  x: farIsl.spawnX, z: farIsl.spawnZ,
+                  heading: farIsl.spawnYaw,
+                  platformY: null,
+                  allowWater: true,
+                  name: farIsl.name
+                });
+                return;
+              }
+            }
             if (beach) {
               const bx = (beach.x - this.viewCenterX) * this.viewZoom + rect.width * 0.5;
               const by = (beach.z - this.viewCenterZ) * this.viewZoom + rect.height * 0.5;
@@ -1291,6 +1308,41 @@ class NYCMapSystem {
         ctx.fillStyle = '#fef08a';
         ctx.textAlign = 'left';
         ctx.fillText(bi.name, lx + 6, ly + lh * 0.5 + 0.5);
+      }
+      ctx.restore();
+    }
+
+    // 1.6 Far Island marker east of Beach Island across the turquoise channel!
+    if (data.farIsland) {
+      const fi = data.farIsland;
+      const fx = toX(fi.x), fy = toY(fi.z);
+      ctx.save();
+      ctx.fillStyle = 'rgba(134, 239, 172, 0.92)';
+      ctx.strokeStyle = '#06b6d4';
+      ctx.lineWidth = isMini ? 1.4 : 2.2;
+      const fr = isMini ? 5.5 : 10.5;
+      ctx.beginPath();
+      ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = `${isMini ? 7 : 11}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🏝', fx, fy + 0.5);
+      if (!isMini) {
+        ctx.font = '800 10px sans-serif';
+        const tw = ctx.measureText(fi.name).width;
+        const lx = fx + 14, ly = fy + 8, lw = tw + 10, lh = 16;
+        ctx.fillStyle = 'rgba(8, 28, 26, 0.92)';
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, lw, lh, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#a7f3d0';
+        ctx.textAlign = 'left';
+        ctx.fillText(fi.name, lx + 5, ly + lh * 0.5 + 0.5);
       }
       ctx.restore();
     }

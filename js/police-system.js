@@ -7,6 +7,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export const ESCAPE_DIST_H = 180; // metres horizontally to lose police line of sight
 export const ESCAPE_DIST_V = 85;  // metres vertically (Iron Man / Helicopter!) to evade police
 export const ESCAPE_TIME_BASE = 4.8; // seconds safe before Wanted clears
+export const TACKLE_DIST_H = 18;  // metres horizontally where police begin tackling / pinning
+export const TACKLE_DIST_V = 10;  // metres vertically
+export const TACKLE_STRUGGLE_DURATION = 30.0; // full 30 seconds of struggle even with no movement before BUSTED / WASTED!
 
 // Cached Quaternius Police Car GLB template (scaled to 4.5m length to match 1.75m character!)
 let policeCarTemplate = null;
@@ -121,6 +124,11 @@ export class PoliceSystem {
     this.spawnCooldown = 1.5;
     this.playerHp = 100;
     this.maxPlayerHp = 100;
+    this.isTackling = false;
+    this.struggleTimer = 0;
+    this.struggleRemaining = TACKLE_STRUGGLE_DURATION;
+    this._tackleHapticCooldown = 0;
+    this.bustedActive = false;
 
     this.units = [];
     this.destroyedCount = 0;
@@ -145,6 +153,10 @@ export class PoliceSystem {
     this.stars = 0;
     this.evadeTimer = 0;
     this.isEscaping = false;
+    this.isTackling = false;
+    this.struggleTimer = 0;
+    this.struggleRemaining = TACKLE_STRUGGLE_DURATION;
+    this._tackleHapticCooldown = 0;
     for (const u of this.units) u.mesh.removeFromParent();
     this.units.length = 0;
     if (awardBonus && oldStars > 0) {
@@ -212,6 +224,8 @@ export class PoliceSystem {
     const entity = this.controller.getActiveEntity();
     const playerPos = entity.position;
 
+    if (this.bustedActive) return;
+
     // Gentle HP regen when out of danger
     if (this.stars === 0 && this.playerHp < this.maxPlayerHp) {
       this.playerHp = Math.min(this.maxPlayerHp, this.playerHp + dt * 12);
@@ -221,6 +235,9 @@ export class PoliceSystem {
       this.nearestDistH = Infinity;
       this.nearestDistV = Infinity;
       this.isEscaping = false;
+      this.isTackling = false;
+      this.struggleTimer = 0;
+      this.struggleRemaining = TACKLE_STRUGGLE_DURATION;
       this.evadeTimer = 0;
       return;
     }
@@ -275,8 +292,8 @@ export class PoliceSystem {
       while (diff < -Math.PI) diff += Math.PI * 2;
       u.heading += Math.max(-dt * 2.8, Math.min(dt * 2.8, diff));
 
-      const stopDist = u.air ? 26 : 12;
-      const moveFactor = dH > stopDist ? 1 : 0.15;
+      const stopDist = u.air ? 22 : 9.5;
+      const moveFactor = dH > stopDist ? 1 : 0.22;
       const nx = Math.sin(u.heading), nz = Math.cos(u.heading);
       u.vx += (nx * desiredSpeed * moveFactor - u.vx) * Math.min(1, dt * 3.2);
       u.vz += (nz * desiredSpeed * moveFactor - u.vz) * Math.min(1, dt * 3.2);
@@ -322,13 +339,12 @@ export class PoliceSystem {
         );
         this.destruction.spawnBeam(from, to, 0xffaa33, 0.08, 0.09);
         if (Math.hypot(to.x - playerPos.x, to.z - playerPos.z) < 2.2) {
-          this.playerHp = Math.max(0, this.playerHp - (u.air ? 5 : 3));
+          // Keep player alive through the full 30s struggle rather than instant-dropping at 0 HP!
+          const hitDmg = this.isTackling ? 1.0 : (u.air ? 3.0 : 2.0);
+          const minHp = 5;
+          this.playerHp = Math.max(minHp, this.playerHp - hitDmg);
           this.hooks.onPlayerHit?.(this.playerHp);
           triggerHaptic(18, 90);
-          if (this.playerHp <= 0) {
-            this.playerHp = this.maxPlayerHp;
-            this.clearWanted(false);
-          }
         }
       }
     }
@@ -341,6 +357,39 @@ export class PoliceSystem {
     const safeByHoriz = this.units.length === 0 || minDH >= ESCAPE_DIST_H;
     const safeByAlt = playerPos.y >= ESCAPE_DIST_V && minDV >= 55;
     this.isEscaping = safeByHoriz || safeByAlt;
+
+    // 30-second Police Tackle / Struggle mechanic (even if player doesn't move!)
+    const inTackleRange = this.units.length > 0 && minDH <= TACKLE_DIST_H && minDV <= TACKLE_DIST_V && !this.isEscaping;
+    if (inTackleRange) {
+      this.isTackling = true;
+      this.struggleTimer = Math.min(TACKLE_STRUGGLE_DURATION, this.struggleTimer + dt);
+      this.struggleRemaining = Math.max(0, TACKLE_STRUGGLE_DURATION - this.struggleTimer);
+      // Smoothly drain HP down toward 5 over the 30s struggle, then trigger BUSTED/WASTED popup at 0s!
+      const targetHp = Math.max(5, 100 - (this.struggleTimer / TACKLE_STRUGGLE_DURATION) * 95);
+      if (this.playerHp > targetHp) this.playerHp = Math.max(5, this.playerHp - dt * 3.5);
+      this._tackleHapticCooldown -= dt;
+      if (this._tackleHapticCooldown <= 0) {
+        this._tackleHapticCooldown = 2.4;
+        triggerHaptic(55, 130);
+        this.hooks.onTacklePulse?.(this.struggleRemaining);
+      }
+      if (this.struggleTimer >= TACKLE_STRUGGLE_DURATION) {
+        const oldStars = this.stars;
+        this.playerHp = 0;
+        this.bustedActive = true;
+        this.isTackling = false;
+        this.struggleTimer = 0;
+        this.struggleRemaining = 0;
+        this.clearWanted(false);
+        this.hooks.onBusted?.({ reason: 'BUSTED', stars: oldStars, fine: 250 * Math.max(1, oldStars) });
+        return;
+      }
+    } else {
+      // Cool down struggle cleanly once player breaks free beyond tackle range!
+      this.isTackling = minDH <= TACKLE_DIST_H + 10 && minDV <= TACKLE_DIST_V + 6 && this.struggleTimer > 0 && !this.isEscaping;
+      this.struggleTimer = Math.max(0, this.struggleTimer - dt * (this.isEscaping ? 4.0 : 1.5));
+      this.struggleRemaining = Math.max(0, TACKLE_STRUGGLE_DURATION - this.struggleTimer);
+    }
 
     if (this.isEscaping) {
       const needTime = ESCAPE_TIME_BASE + (this.stars - 1) * 0.65;

@@ -9,9 +9,14 @@ import { PersonCrowd, PersonRig } from './pedestrians.js';
 export const WATER_Y = ISLAND_BOUNDS.waterLevel; // -2.2
 export const BEACH_CENTER = { x: 1960, z: 1400 };
 export const BEACH_RADIUS = 58; // walkable sandy beach island radius
-export const BEACH_SPAWN = { x: 1930, z: 1402, heading: Math.PI * 0.42 }; // on sunny sand facing chairs, umbrellas, palms, seagulls & island!
+export const BEACH_SPAWN = { x: 1930, z: 1402, heading: Math.PI * 0.42 }; // on sunny sand facing chairs, umbrellas, palms, seagulls & far island!
 
-// Smooth walkable sandy island elevation (returns -Infinity outside the beach shoal so player swims cleanly!)
+// Visible scenic Far Island across open East River channel (~152m shore-to-shore from Beach Island — reachable by swim or boat!)
+export const FAR_ISLAND_CENTER = { x: 2210, z: 1400 };
+export const FAR_ISLAND_RADIUS = 40;
+export const FAR_ISLAND_SPAWN = { x: 2184, z: 1400, heading: Math.PI * 0.5 };
+
+// Smooth walkable sandy elevation for BOTH Beach Island and Far Island (returns -Infinity outside so player swims cleanly!)
 export function getBeachGroundHeight(x, z) {
   const dx = x - BEACH_CENTER.x;
   const dz = z - BEACH_CENTER.z;
@@ -20,12 +25,21 @@ export function getBeachGroundHeight(x, z) {
     return WATER_Y + 0.85;
   }
   const d = Math.hypot(dx, dz);
-  if (d >= BEACH_RADIUS) return -Infinity;
-  // Smooth dome sloping gently right into WATER_Y at the shoreline so player walks straight into the water!
-  const t = d / BEACH_RADIUS;
-  if (t < 0.55) return WATER_Y + 2.35;
-  const s = (t - 0.55) / 0.45;
-  return WATER_Y + 2.35 * (1 - s * s * (3 - 2 * s));
+  if (d < BEACH_RADIUS) {
+    const t = d / BEACH_RADIUS;
+    if (t < 0.55) return WATER_Y + 2.35;
+    const s = (t - 0.55) / 0.45;
+    return WATER_Y + 2.35 * (1 - s * s * (3 - 2 * s));
+  }
+  // Far Island walkable sandy dome across the turquoise channel!
+  const fd = Math.hypot(x - FAR_ISLAND_CENTER.x, z - FAR_ISLAND_CENTER.z);
+  if (fd < FAR_ISLAND_RADIUS) {
+    const t = fd / FAR_ISLAND_RADIUS;
+    if (t < 0.52) return WATER_Y + 2.6;
+    const s = (t - 0.52) / 0.48;
+    return WATER_Y + 2.6 * (1 - s * s * (3 - 2 * s));
+  }
+  return -Infinity;
 }
 
 function normalizeGLB(root, targetSize, rotY = 0, centerYBottom = true) {
@@ -109,12 +123,60 @@ export function createBeachAndWaterSystem(scene) {
     obj.rotation.y = rotY;
     group.add(obj);
   };
+  const placeOnFarIsland = (obj, lx, lz, rotY = 0, sink = 0.05) => {
+    const wx = FAR_ISLAND_CENTER.x + lx, wz = FAR_ISLAND_CENTER.z + lz;
+    const gy = getBeachGroundHeight(wx, wz);
+    obj.position.set(wx, (gy > WATER_Y ? gy : WATER_Y + 0.15) - sink, wz);
+    obj.rotation.y = rotY;
+    group.add(obj);
+  };
 
-  // 2. Load requested Poly by Google "Island" backdrop (lush tropical hill on east half of beach)
+  // 1b. Scenic Far Island across the turquoise East River channel (~152m from Beach Island shore!)
+  const farSandMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(FAR_ISLAND_RADIUS * 0.54, FAR_ISLAND_RADIUS * 1.05, 3.1, 28, 1),
+    sandMat
+  );
+  farSandMesh.position.set(FAR_ISLAND_CENTER.x, WATER_Y + 1.08, FAR_ISLAND_CENTER.z);
+  farSandMesh.receiveShadow = true;
+  group.add(farSandMesh);
+
+  const farShoal = new THREE.Mesh(
+    new THREE.RingGeometry(FAR_ISLAND_RADIUS * 0.92, FAR_ISLAND_RADIUS * 1.65, 32).rotateX(-Math.PI * 0.5),
+    shoalMat
+  );
+  farShoal.position.set(FAR_ISLAND_CENTER.x, WATER_Y + 0.06, FAR_ISLAND_CENTER.z);
+  group.add(farShoal);
+
+  const farFoam = new THREE.Mesh(
+    new THREE.RingGeometry(FAR_ISLAND_RADIUS * 0.95, FAR_ISLAND_RADIUS * 1.08, 32).rotateX(-Math.PI * 0.5),
+    foamMat
+  );
+  farFoam.position.set(FAR_ISLAND_CENTER.x, WATER_Y + 0.09, FAR_ISLAND_CENTER.z);
+  group.add(farFoam);
+
+  // Floating channel guide buoys leading from Beach Island east shore straight to Far Island (swim or boat!)
+  const buoyWhite = new THREE.MeshStandardNodeMaterial({ color: 0xf8fafc, roughness: 0.6 });
+  const buoyOrange = new THREE.MeshBasicNodeMaterial({ color: 0xff6b2b });
+  const buoyBaseGeo = new THREE.CylinderGeometry(0.65, 0.78, 1.35, 10);
+  const buoyTopGeo = new THREE.SphereGeometry(0.5, 10, 8);
+  const channelBuoys = [];
+  [2054, 2096, 2138].forEach((bx, idx) => {
+    const b = new THREE.Group();
+    const base = new THREE.Mesh(buoyBaseGeo, buoyWhite);
+    base.position.y = 0.2;
+    const top = new THREE.Mesh(buoyTopGeo, buoyOrange);
+    top.position.y = 1.05;
+    b.add(base, top);
+    b.position.set(bx, WATER_Y, 1400 + (idx % 2 === 0 ? -2.5 : 2.5));
+    group.add(b);
+    channelBuoys.push({ mesh: b, phase: idx * 1.4 });
+  });
+
+  // 2. Load requested Poly by Google "Island" backdrop onto Far Island so it stands out across the water!
   loader.load('./models/beach-island.glb', (gltf) => {
-    const island = normalizeGLB(gltf.scene, 68, 0.4, true);
-    placeOnSand(island, 22, -16, 0.4, 2.4);
-    console.info('[beach] Island GLB placed');
+    const island = normalizeGLB(gltf.scene, 72, 0.4, true);
+    placeOnFarIsland(island, 4, -2, 0.4, 2.2);
+    console.info('[beach] Far Island GLB placed');
   }, undefined, (e) => console.warn('[beach] island fail:', e));
 
   // 3. Load requested Poly by Google "Beach scene" cove accent (south-east shore)
@@ -137,7 +199,13 @@ export function createBeachAndWaterSystem(scene) {
       placeOnSand(c, lx, lz, -Math.PI * 0.5 + (i % 2 === 0 ? 0.08 : -0.06), 0.02);
       destructibleProps.push({ kind: 'prop', name: 'CHAIR', mesh: c, x: c.position.x, y: c.position.y + 0.4, z: c.position.z, baseY: c.position.y, baseRotX: 0, baseRotZ: 0, radius: 1.5, alive: true, falling: 0 });
     });
-    console.info('[beach] 8 Orange Chaise Lounge Chairs placed');
+    // 2 lounge chairs on Far Island too!
+    [[-16, -6], [-16, 6]].forEach(([lx, lz], i) => {
+      const c = template.clone(true);
+      placeOnFarIsland(c, lx, lz, -Math.PI * 0.5 + i * 0.12, 0.02);
+      destructibleProps.push({ kind: 'prop', name: 'CHAIR', mesh: c, x: c.position.x, y: c.position.y + 0.4, z: c.position.z, baseY: c.position.y, baseRotX: 0, baseRotZ: 0, radius: 1.5, alive: true, falling: 0 });
+    });
+    console.info('[beach] 10 Orange Chaise Lounge Chairs placed (8 Beach + 2 Far Island)');
   }, undefined, (e) => console.warn('[beach] chair fail:', e));
 
   // 5. Load Poly by Google "Beach umbrella" (5 colorful umbrellas shading the lounge chairs!)
@@ -149,7 +217,10 @@ export function createBeachAndWaterSystem(scene) {
       placeOnSand(u, lx, lz, i * 1.1, 0.08);
       destructibleProps.push({ kind: 'prop', name: 'UMBRELLA', mesh: u, x: u.position.x, y: u.position.y + 1.4, z: u.position.z, baseY: u.position.y, baseRotX: 0, baseRotZ: 0, radius: 1.8, alive: true, falling: 0 });
     });
-    console.info('[beach] 5 Beach umbrellas placed');
+    const farUmb = template.clone(true);
+    placeOnFarIsland(farUmb, -16, 0, 0.5, 0.08);
+    destructibleProps.push({ kind: 'prop', name: 'UMBRELLA', mesh: farUmb, x: farUmb.position.x, y: farUmb.position.y + 1.4, z: farUmb.position.z, baseY: farUmb.position.y, baseRotX: 0, baseRotZ: 0, radius: 1.8, alive: true, falling: 0 });
+    console.info('[beach] 6 Beach umbrellas placed (5 Beach + 1 Far Island)');
   }, undefined, (e) => console.warn('[beach] umbrella fail:', e));
 
   // 6. Load Poly by Google "Palm tree" (7 swaying tropical palms — destroyable/topplable!)
@@ -166,7 +237,14 @@ export function createBeachAndWaterSystem(scene) {
       placeOnSand(p, lx, lz, i * 0.9, 0.25);
       palms.push({ kind: 'palm', name: 'PALM TREE', mesh: p, x: p.position.x, y: p.position.y + 3.0, z: p.position.z, radius: 2.2, phase: i * 1.3, alive: true, fallProgress: 0, fallDir: i * 1.1 });
     });
-    console.info('[beach] 7 Palm trees placed');
+    // 4 tall landmark palms on Far Island so it reads clearly right across the East River!
+    [[-10, -14], [12, -16], [14, 14], [-8, 16]].forEach(([lx, lz], i) => {
+      const p = template.clone(true);
+      p.scale.setScalar(1.05 + (i % 2) * 0.22);
+      placeOnFarIsland(p, lx, lz, i * 1.4, 0.25);
+      palms.push({ kind: 'palm', name: 'PALM TREE', mesh: p, x: p.position.x, y: p.position.y + 3.0, z: p.position.z, radius: 2.2, phase: (i + 7) * 1.3, alive: true, fallProgress: 0, fallDir: i * 1.1 });
+    });
+    console.info('[beach] 11 Palm trees placed (7 Beach + 4 Far Island)');
   }, undefined, (e) => console.warn('[beach] palm fail:', e));
 
   // 7. Load Poly by Google "Seagull" (animated flock + perched — all destroyable!)
@@ -185,7 +263,27 @@ export function createBeachAndWaterSystem(scene) {
         alt: WATER_Y + 12 + (i % 4) * 3.5,
         speed: 0.26 + (i % 3) * 0.08,
         phase: i * 1.1,
+        cx: BEACH_CENTER.x, cz: BEACH_CENTER.z,
         x: BEACH_CENTER.x, y: WATER_Y + 12, z: BEACH_CENTER.z,
+        hitRadius: 2.4,
+        alive: true, falling: false, vy: 0
+      });
+    }
+    // 4 extra gulls circling the distant Far Island!
+    const numFar = GFX.id === 'perf' ? 3 : 4;
+    for (let i = 0; i < numFar; i++) {
+      const g = template.clone(true);
+      group.add(g);
+      flyingGulls.push({
+        kind: 'seagull', name: 'SEAGULL',
+        mesh: g,
+        angle: (i / numFar) * Math.PI * 2,
+        radius: 22 + (i % 2) * 12,
+        alt: WATER_Y + 13 + (i % 3) * 3.0,
+        speed: -0.28 - (i % 2) * 0.07,
+        phase: (i + 10) * 1.2,
+        cx: FAR_ISLAND_CENTER.x, cz: FAR_ISLAND_CENTER.z,
+        x: FAR_ISLAND_CENTER.x, y: WATER_Y + 13, z: FAR_ISLAND_CENTER.z,
         hitRadius: 2.4,
         alive: true, falling: false, vy: 0
       });
@@ -401,8 +499,13 @@ export function createBeachAndWaterSystem(scene) {
 
   // Also spawn crisp white boat wake rings behind player when driving a water vehicle!
   function update(dt, elapsed, playerEnt, activeMode) {
-    // Gentle tropical surf pulse
+    // Gentle tropical surf pulse & bobbing channel buoys
     foamMat.opacity = 0.42 + Math.sin(elapsed * 2.1) * 0.16;
+    for (let i = 0; i < channelBuoys.length; i++) {
+      const cb = channelBuoys[i];
+      cb.mesh.position.y = WATER_Y + Math.sin(elapsed * 2.4 + cb.phase) * 0.16;
+      cb.mesh.rotation.z = Math.sin(elapsed * 1.7 + cb.phase) * 0.09;
+    }
 
     // Gentle palm breeze sway & topple physics
     for (let i = 0; i < palms.length; i++) {
@@ -433,8 +536,8 @@ export function createBeachAndWaterSystem(scene) {
       const g = flyingGulls[i];
       if (g.alive) {
         g.angle += g.speed * dt;
-        const x = BEACH_CENTER.x + Math.cos(g.angle) * g.radius;
-        const z = BEACH_CENTER.z + Math.sin(g.angle) * g.radius;
+        const x = (g.cx ?? BEACH_CENTER.x) + Math.cos(g.angle) * g.radius;
+        const z = (g.cz ?? BEACH_CENTER.z) + Math.sin(g.angle) * g.radius;
         const y = g.alt + Math.sin(elapsed * 2.2 + g.phase) * 1.2;
         const h = Math.atan2(-Math.sin(g.angle), Math.cos(g.angle));
         g.x = x; g.y = y; g.z = z;
@@ -565,6 +668,11 @@ export function createBeachAndWaterSystem(scene) {
     center: BEACH_CENTER,
     spawn: BEACH_SPAWN,
     radius: BEACH_RADIUS,
+    farIsland: {
+      center: FAR_ISLAND_CENTER,
+      spawn: FAR_ISLAND_SPAWN,
+      radius: FAR_ISLAND_RADIUS
+    },
     waterY: WATER_Y
   };
 }

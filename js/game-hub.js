@@ -2,7 +2,7 @@
 // Weapons Bag, mobile touch action controls, Wanted stars, Escape distance bar, and Mission Toast!
 import * as THREE from 'three/webgpu';
 import { DestructionSystem } from './destruction-system.js';
-import { PoliceSystem, ESCAPE_DIST_H, ESCAPE_DIST_V } from './police-system.js';
+import { PoliceSystem, ESCAPE_DIST_H, ESCAPE_DIST_V, TACKLE_STRUGGLE_DURATION } from './police-system.js';
 import { MissionsSystem } from './missions-system.js';
 import { WEAPONS } from './weapons-system.js';
 import { GARAGE_VEHICLES } from './garage-system.js';
@@ -78,6 +78,18 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     onPlayerHit: () => {
       cameraSystem.addShake(0.28);
       if (controllerManager.activeMode === 'car') propsDamage?.damageCarHood(0.05, 'gunfire');
+    },
+    onTacklePulse: () => {
+      cameraSystem.addShake(0.22);
+    },
+    onBusted: ({ reason, fine }) => {
+      missions.cash = Math.max(0, missions.cash - fine);
+      bustedTitleEl.textContent = reason === 'WASTED' ? 'WASTED' : 'BUSTED';
+      bustedSubEl.textContent = reason === 'WASTED'
+        ? `Police overpowered you after 30s struggle · -$${fine}`
+        : `Police subdued you after 30s struggle · Fine -$${fine}`;
+      bustedModal.classList.remove('hidden');
+      triggerHaptic(220, 255);
     }
   });
 
@@ -125,6 +137,20 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     <div id="elev-hud" class="hidden">
       <div id="elev-hud-label">🛗 ELEVATOR</div>
       <div id="elev-hud-track"><div id="elev-hud-fill"></div></div>
+    </div>
+
+    <div id="police-tackle-hud" class="hidden">
+      <div id="police-tackle-label">🚨 POLICE TACKLING! STRUGGLE 30.0s</div>
+      <div id="police-tackle-track"><div id="police-tackle-fill"></div></div>
+      <div id="police-tackle-sub">Move away to break free · Hold out 30s before arrest</div>
+    </div>
+
+    <div id="busted-modal" class="hidden" role="dialog" aria-label="Busted">
+      <div id="busted-box">
+        <div id="busted-title">BUSTED</div>
+        <div id="busted-sub">Police subdued you after 30s struggle</div>
+        <button id="btn-busted-respawn" type="button">RESPAWN</button>
+      </div>
     </div>
 
     <div id="gta-wanted-wrap">
@@ -229,6 +255,33 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   const elevHud = hud.querySelector('#elev-hud');
   const elevHudLabel = hud.querySelector('#elev-hud-label');
   const elevHudFill = hud.querySelector('#elev-hud-fill');
+  const tackleHud = hud.querySelector('#police-tackle-hud');
+  const tackleLabel = hud.querySelector('#police-tackle-label');
+  const tackleFill = hud.querySelector('#police-tackle-fill');
+  const bustedModal = hud.querySelector('#busted-modal');
+  const bustedTitleEl = hud.querySelector('#busted-title');
+  const bustedSubEl = hud.querySelector('#busted-sub');
+  const bustedRespawnBtn = hud.querySelector('#btn-busted-respawn');
+  bustedRespawnBtn.addEventListener('click', () => {
+    bustedModal.classList.add('hidden');
+    police.bustedActive = false;
+    police.playerHp = police.maxPlayerHp;
+    police.clearWanted(false);
+    const p = controllerManager.entities.person;
+    onSelectMode?.('person');
+    const ox = 0.4, oz = 340.0;
+    const gy = controllerManager.getGroundHeight(ox, oz, 'person');
+    p._onRoof = false;
+    p.verticalVel = 0;
+    p.jumping = false;
+    p.position.set(ox, gy, oz);
+    p.heading = Math.PI;
+    p.speed = 0;
+    p.rig?.reset?.(ox, oz, Math.PI, () => gy, controllerManager);
+    if (p.mesh) { p.mesh.visible = true; p.mesh.position.copy(p.position); p.mesh.rotation.y = p.heading; }
+    cameraSystem.resetForTeleport();
+    showToast('RELEASED ON 5TH AVE', '#4ade80', 1800);
+  });
   let elevTarget = null;
   let elevRiding = false;
 
@@ -699,6 +752,10 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
 
   // Android back button closes modals cleanly before minimizing app
   window.__onAndroidBack = () => {
+    if (!bustedModal.classList.contains('hidden')) {
+      bustedRespawnBtn.click();
+      return true;
+    }
     if (simulator.active) {
       simulator.stop(false);
       simBtn.classList.remove('active');
@@ -857,7 +914,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     // Update Elevator side-cam UP/DOWN indicator every frame
     const elevState = railwayRef?.getElevatorState?.();
     if (elevState) {
-      elevHud.classList.remove('hidden');
+      elevHud.classList.toggle('hidden', !!simState);
       elevBtn.hidden = true;
       elevHudLabel.textContent = elevState.direction === 'up'
         ? `🛗 Rising to ${elevState.stationName}...`
@@ -867,6 +924,17 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     } else {
       elevHud.classList.add('hidden');
       if (elevRiding && ent.mesh) { elevRiding = false; ent.mesh.visible = true; }
+    }
+
+    // Update 30-second Police Tackle / Struggle warning bar every frame
+    if (!simState && !police.bustedActive && police.stars > 0 && police.struggleTimer > 0.05) {
+      tackleHud.classList.remove('hidden');
+      const rem = Math.max(0, police.struggleRemaining);
+      const pct = Math.max(0, Math.min(100, (rem / TACKLE_STRUGGLE_DURATION) * 100));
+      tackleLabel.textContent = `🚨 POLICE TACKLING! STRUGGLE ${rem.toFixed(1)}s`;
+      tackleFill.style.width = `${pct.toFixed(1)}%`;
+    } else {
+      tackleHud.classList.add('hidden');
     }
 
     // Update 10-second slow top-side train ride HUD & fade every frame for buttery smoothness

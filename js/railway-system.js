@@ -508,7 +508,7 @@ export function createRailwaySystem(scene) {
       fromS: stationStopArcs[status.stationIdx],
       toS: stationStopArcs[status.toIdx],
       t: 0,
-      duration: RIDE_DURATION,
+      duration: callbacks.duration || RIDE_DURATION,
       fade: 0,
       switchedLeg: false
     };
@@ -677,7 +677,7 @@ export function createRailwaySystem(scene) {
       startY,
       endY,
       t: 0,
-      duration: ELEV_DURATION
+      duration: callbacks.duration || ELEV_DURATION
     };
     return true;
   }
@@ -743,25 +743,28 @@ export function createRailwaySystem(scene) {
       ride.t += dt;
       const t = ride.t;
       const train = trains[ride.trainIdx];
-      // Depart slowly from start station (0..4.5s, 0..108m), soft dip mid-city (4.5..5.4s), arrive slowly into next station (5.4..10.0s, -108m..0m)
-      if (t < 4.5) {
-        const u = t / 4.5;
+      // Depart slowly from start station (0..45%), soft dip mid-city (45..54%), arrive slowly into next station (54..100%)
+      const d1 = ride.duration * 0.45;
+      const dMid = ride.duration * 0.09;
+      const d2 = Math.max(0.1, ride.duration - d1 - dMid);
+      if (t < d1) {
+        const u = t / d1;
         const dist = 108 * (u * u * (3 - 2 * u) * 0.45 + u * 0.55);
         train.s = (ride.fromS + dist) % loop.total;
         ride.fade = 0;
-      } else if (t < 5.4) {
-        const u = (t - 4.5) / 0.9;
+      } else if (t < d1 + dMid) {
+        const u = (t - d1) / dMid;
         ride.fade = Math.sin(u * Math.PI);
         if (!ride.switchedLeg && u >= 0.5) {
           ride.switchedLeg = true;
           train.s = (ride.toS - 108 + loop.total) % loop.total;
         } else if (!ride.switchedLeg) {
-          train.s = (ride.fromS + 108 + (t - 4.5) * 20) % loop.total;
+          train.s = (ride.fromS + 108 + (t - d1) * 20) % loop.total;
         } else {
-          train.s = (ride.toS - 108 + (t - 4.95) * 20 + loop.total) % loop.total;
+          train.s = (ride.toS - 108 + (t - (d1 + dMid * 0.5)) * 20 + loop.total) % loop.total;
         }
       } else {
-        const u = Math.min(1, (t - 5.4) / 4.6);
+        const u = Math.min(1, (t - (d1 + dMid)) / d2);
         const dist = 108 * (1 - easeInOut(u));
         train.s = (ride.toS - dist + loop.total) % loop.total;
         ride.fade = 0;
@@ -839,7 +842,7 @@ export function createRailwaySystem(scene) {
       fromS: stationStopArcs[stIdx],
       toS: stationStopArcs[toIdx],
       t: 0,
-      duration: RIDE_DURATION,
+      duration: callbacks.duration || RIDE_DURATION,
       fade: 0,
       switchedLeg: false
     };
@@ -850,10 +853,15 @@ export function createRailwaySystem(scene) {
     return true;
   }
 
+  function skipElevator() {
+    if (!elevRide) return;
+    finishElevatorRide();
+  }
+
   return {
     group, update, stationPos: STATION_POS, stations: RAIL_STATIONS, railY: RAIL_Y, platformY: PLATFORM_Y, loopLength: loop.total,
     summonTrainForStation, getStationStatus, boardTrain, startRideFromStation, skipRide, getRideState, getRideCamera,
-    getElevatorStatus, rideElevator, getElevatorState, getElevatorCamera,
+    getElevatorStatus, rideElevator, skipElevator, getElevatorState, getElevatorCamera,
     getTrainPositions: () => trains.filter((t) => t.cars.length > 0).map((t) => {
       const p = loop.sample(t.s);
       return { x: p.x, z: p.z };
