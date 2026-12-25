@@ -284,14 +284,15 @@ export function buildIronManSuit(styleId = 'mk85') {
       scoopL.rotation.y = -flap * 0.6;
       scoopR.rotation.y = flap * 0.6;
 
-      // Heroic swept-back arms in flight, or forward palm repulsor firing stance
-      const armPitch = firingTimer > 0 ? 1.55 - body.rotation.x * 0.6 : -0.32;
+      // Iconic sideways stabilizer arms in flight (out to sides, NOT swept backwards!), or forward repulsor firing stance
+      const armPitch = firingTimer > 0 ? 1.55 - body.rotation.x * 0.6 : 0.0;
+      const armOut = firingTimer > 0 ? 0.08 : (boosting ? 0.34 : 0.42);
       limbL.arm.rotation.x += (armPitch - limbL.arm.rotation.x) * Math.min(1, dt * 12);
       limbR.arm.rotation.x += (armPitch - limbR.arm.rotation.x) * Math.min(1, dt * 12);
-      limbL.arm.rotation.z = -0.18;
-      limbR.arm.rotation.z = 0.18;
-      limbL.elbow.rotation.x = firingTimer > 0 ? 0.08 : 0.22;
-      limbR.elbow.rotation.x = firingTimer > 0 ? 0.08 : 0.22;
+      limbL.arm.rotation.z += (armOut - limbL.arm.rotation.z) * Math.min(1, dt * 10);
+      limbR.arm.rotation.z += (-armOut - limbR.arm.rotation.z) * Math.min(1, dt * 10);
+      limbL.elbow.rotation.x = firingTimer > 0 ? 0.06 : 0.05;
+      limbR.elbow.rotation.x = firingTimer > 0 ? 0.06 : 0.05;
       limbL.thigh.rotation.x = -0.06 + Math.sin(elapsed * 6) * 0.025;
       limbR.thigh.rotation.x = 0.05 + Math.cos(elapsed * 6) * 0.025;
       limbL.knee.rotation.x = -0.08;
@@ -322,8 +323,8 @@ export function buildIronManSuit(styleId = 'mk85') {
       limbR.knee.rotation.x = -Math.max(0, stride) * 0.55;
       limbL.arm.rotation.x = firingTimer > 0 ? 1.48 : -stride * 0.65;
       limbR.arm.rotation.x = firingTimer > 0 ? 1.48 : stride * 0.65;
-      limbL.arm.rotation.z = -0.10;
-      limbR.arm.rotation.z = 0.10;
+      limbL.arm.rotation.z = 0.08;
+      limbR.arm.rotation.z = -0.08;
       limbL.elbow.rotation.x = firingTimer > 0 ? 0.06 : 0.16;
       limbR.elbow.rotation.x = firingTimer > 0 ? 0.06 : 0.16;
       limbL.jet.visible = limbR.jet.visible = false;
