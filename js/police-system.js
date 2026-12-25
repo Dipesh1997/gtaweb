@@ -1,0 +1,355 @@
+// GTA-style Police Wanted System (1–5 Stars) with flashing NYPD cruisers, chase steering,
+// air interceptors at 3+ stars, destructible police units, and distance/altitude escape mechanic!
+import * as THREE from 'three/webgpu';
+import { GFX, triggerHaptic } from './device-profile.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+export const ESCAPE_DIST_H = 180; // metres horizontally to lose police line of sight
+export const ESCAPE_DIST_V = 85;  // metres vertically (Iron Man / Helicopter!) to evade police
+export const ESCAPE_TIME_BASE = 4.8; // seconds safe before Wanted clears
+
+// Cached Quaternius Police Car GLB template (scaled to 4.5m length to match 1.75m character!)
+let policeCarTemplate = null;
+let policeCarRoofY = 1.50;
+let policeCarLoading = false;
+function loadPoliceCarGLB(onReady) {
+  if (policeCarTemplate) { onReady?.(); return; }
+  if (policeCarLoading) return;
+  policeCarLoading = true;
+  new GLTFLoader().load('./models/police-car.glb', (gltf) => {
+    const root = gltf.scene;
+    const rawBox = new THREE.Box3().setFromObject(root);
+    const rawSize = rawBox.getSize(new THREE.Vector3());
+    const scale = 4.5 / Math.max(rawSize.x, rawSize.z, 0.1);
+    root.scale.setScalar(scale);
+    root.updateMatrixWorld(true);
+    const scaledBox = new THREE.Box3().setFromObject(root);
+    root.position.y = -scaledBox.min.y;
+    policeCarRoofY = scaledBox.max.y - scaledBox.min.y;
+    const holder = new THREE.Group();
+    holder.add(root);
+    policeCarTemplate = holder;
+    console.info(`[police] Loaded police-car.glb (length=4.5m, roofY=${policeCarRoofY.toFixed(2)}m)`);
+    onReady?.();
+  }, undefined, (err) => console.warn('[police] GLB load failed, using fallback:', err));
+}
+
+function createPoliceCarMesh() {
+  const g = new THREE.Group();
+  const redMat = new THREE.MeshBasicNodeMaterial({ color: 0xff2233 });
+  const blueMat = new THREE.MeshBasicNodeMaterial({ color: 0x2288ff });
+  const redLight = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.24), redMat);
+  const blueLight = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.24), blueMat);
+
+  if (policeCarTemplate) {
+    g.add(policeCarTemplate.clone(true));
+    redLight.position.set(-0.26, policeCarRoofY + 0.05, 0.05);
+    blueLight.position.set(0.26, policeCarRoofY + 0.05, 0.05);
+    g.add(redLight, blueLight);
+    return { group: g, redLight, blueLight, redMat, blueMat };
+  }
+
+  // Fallback while GLB initializes (~20ms)
+  const bodyMat = new THREE.MeshStandardNodeMaterial({ color: 0x0e1a2b, roughness: 0.35, metalness: 0.5 });
+  const whiteMat = new THREE.MeshStandardNodeMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.25 });
+  const glassMat = new THREE.MeshStandardNodeMaterial({ color: 0x162230, roughness: 0.15, metalness: 0.8 });
+  const wheelMat = new THREE.MeshStandardNodeMaterial({ color: 0x18181b, roughness: 0.85 });
+
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 4.4), bodyMat);
+  lower.position.y = 0.65;
+  g.add(lower);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.36, 1.9), whiteMat);
+  stripe.position.y = 0.72;
+  g.add(stripe);
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.54, 2.15), whiteMat);
+  cabin.position.set(0, 1.22, -0.15);
+  g.add(cabin);
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.42, 2.22), glassMat);
+  windshield.position.set(0, 1.20, -0.15);
+  g.add(windshield);
+  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 10);
+  wheelGeo.rotateZ(Math.PI / 2);
+  for (const [wx, wz] of [[-0.95, 1.38], [0.95, 1.38], [-0.95, -1.38], [0.95, -1.38]]) {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.position.set(wx, 0.36, wz);
+    g.add(w);
+  }
+  redLight.position.set(-0.36, 1.56, -0.05);
+  blueLight.position.set(0.36, 1.56, -0.05);
+  g.add(redLight, blueLight);
+  return { group: g, redLight, blueLight, redMat, blueMat };
+}
+
+function createPoliceDroneMesh() {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardNodeMaterial({ color: 0x16202e, roughness: 0.35, metalness: 0.7 });
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 3.6), bodyMat);
+  hull.position.y = 0.8;
+  g.add(hull);
+  const rotorGeo = new THREE.BoxGeometry(5.6, 0.08, 0.35);
+  const rotorMat = new THREE.MeshBasicNodeMaterial({ color: 0x11151d });
+  const rotor = new THREE.Mesh(rotorGeo, rotorMat);
+  rotor.position.y = 1.65;
+  g.add(rotor);
+  const redMat = new THREE.MeshBasicNodeMaterial({ color: 0xff2233 });
+  const blueMat = new THREE.MeshBasicNodeMaterial({ color: 0x2288ff });
+  const redLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 6, 6), redMat);
+  redLight.position.set(-0.9, 0.65, 1.2);
+  const blueLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 6, 6), blueMat);
+  blueLight.position.set(0.9, 0.65, 1.2);
+  g.add(redLight, blueLight);
+  return { group: g, redLight, blueLight, redMat, blueMat, rotor };
+}
+
+export class PoliceSystem {
+  constructor(scene, controllerManager, destructionSystem, hooks = {}) {
+    this.scene = scene;
+    this.controller = controllerManager;
+    this.destruction = destructionSystem;
+    this.hooks = hooks; // { onEvaded, onUnitDestroyed, onPlayerHit }
+
+    this.group = new THREE.Group();
+    this.group.name = 'PoliceSystem';
+    scene.add(this.group);
+
+    this.heat = 0; // continuous 0..5.5
+    this.stars = 0;
+    this.evadeTimer = 0;
+    this.isEscaping = false;
+    this.nearestDistH = Infinity;
+    this.nearestDistV = Infinity;
+    this.spawnCooldown = 1.5;
+    this.playerHp = 100;
+    this.maxPlayerHp = 100;
+
+    this.units = [];
+    this.destroyedCount = 0;
+    loadPoliceCarGLB();
+  }
+
+  addHeat(amount) {
+    this.heat = Math.min(5.2, this.heat + amount);
+    const nextStars = Math.min(5, Math.floor(this.heat + 0.35));
+    if (nextStars > this.stars) {
+      this.stars = nextStars;
+      this.evadeTimer = 0;
+      this.isEscaping = false;
+    } else if (this.stars > 0 && amount >= 0.4) {
+      this.evadeTimer = Math.max(0, this.evadeTimer - 1.5);
+    }
+  }
+
+  clearWanted(awardBonus = false) {
+    const oldStars = this.stars;
+    this.heat = 0;
+    this.stars = 0;
+    this.evadeTimer = 0;
+    this.isEscaping = false;
+    for (const u of this.units) u.mesh.removeFromParent();
+    this.units.length = 0;
+    if (awardBonus && oldStars > 0) {
+      this.hooks.onEvaded?.(oldStars);
+    }
+  }
+
+  getTargets() {
+    return this.units;
+  }
+
+  damageUnit(unit, amount, blastOrigin) {
+    if (!unit.alive) return;
+    unit.hp -= amount;
+    if (unit.hp <= 0) {
+      unit.alive = false;
+      this.destroyedCount++;
+      const pos = new THREE.Vector3(unit.x, unit.y + 1.0, unit.z);
+      this.destruction.spawnFireball(pos, unit.air ? 11 : 8, 0xff5a1f, 0.55);
+      this.destruction.spawnShockwave(pos, unit.air ? 16 : 12, 0xffaa44, 0.45);
+      this.destruction.spawnRubble(pos, new THREE.Vector3(0, 1, 0), 5, 1.2, 0.8);
+      this.destruction.spawnSmoke(unit.x, unit.y + 1.5, unit.z, 3.5, 12, 0x2b2624, 2.2, 6);
+      unit.mesh.removeFromParent();
+      this.addHeat(0.45);
+      this.hooks.onUnitDestroyed?.(unit);
+    } else if (blastOrigin) {
+      const dx = unit.x - blastOrigin.x, dz = unit.z - blastOrigin.z;
+      const d = Math.hypot(dx, dz) || 1;
+      unit.vx += (dx / d) * 14;
+      unit.vz += (dz / d) * 14;
+    }
+  }
+
+  spawnUnit(playerPos, isAir = false) {
+    if (this.units.length >= Math.min(GFX.maxPolice, 1 + this.stars)) return;
+    const angle = Math.random() * Math.PI * 2;
+    const dist = isAir ? 95 + Math.random() * 45 : 70 + Math.random() * 45;
+    const sx = playerPos.x + Math.sin(angle) * dist;
+    const sz = playerPos.z + Math.cos(angle) * dist;
+    const sy = isAir ? Math.max(38, playerPos.y + 14) : 0.2;
+
+    const visual = isAir ? createPoliceDroneMesh() : createPoliceCarMesh();
+    visual.group.position.set(sx, sy, sz);
+    this.group.add(visual.group);
+
+    this.units.push({
+      alive: true,
+      air: isAir,
+      mesh: visual.group,
+      redLight: visual.redLight,
+      blueLight: visual.blueLight,
+      redMat: visual.redMat,
+      blueMat: visual.blueMat,
+      rotor: visual.rotor || null,
+      x: sx, y: sy, z: sz,
+      vx: 0, vz: 0,
+      heading: 0,
+      hp: isAir ? 130 : 95,
+      radius: isAir ? 3.2 : 2.6,
+      fireCooldown: 1.5 + Math.random() * 1.5
+    });
+  }
+
+  update(dt, elapsed) {
+    const entity = this.controller.getActiveEntity();
+    const playerPos = entity.position;
+
+    // Gentle HP regen when out of danger
+    if (this.stars === 0 && this.playerHp < this.maxPlayerHp) {
+      this.playerHp = Math.min(this.maxPlayerHp, this.playerHp + dt * 12);
+    }
+
+    if (this.stars === 0) {
+      this.nearestDistH = Infinity;
+      this.nearestDistV = Infinity;
+      this.isEscaping = false;
+      this.evadeTimer = 0;
+      return;
+    }
+
+    // Spawn units up to wanted cap
+    this.spawnCooldown -= dt;
+    const targetCount = Math.min(GFX.maxPolice, 1 + this.stars);
+    if (this.spawnCooldown <= 0 && this.units.length < targetCount && !this.isEscaping) {
+      const wantAir = this.stars >= 3 && (playerPos.y > 18 || Math.random() < 0.35);
+      this.spawnUnit(playerPos, wantAir);
+      this.spawnCooldown = Math.max(1.8, 4.2 - this.stars * 0.45);
+    }
+
+    // Update each active unit
+    let minDH = Infinity;
+    let minDV = Infinity;
+    const flash = Math.floor(elapsed * 8) % 2 === 0;
+
+    for (let i = this.units.length - 1; i >= 0; i--) {
+      const u = this.units[i];
+      if (!u.alive) {
+        this.units.splice(i, 1);
+        continue;
+      }
+
+      const dx = playerPos.x - u.x;
+      const dy = playerPos.y - u.y;
+      const dz = playerPos.z - u.z;
+      const dH = Math.hypot(dx, dz);
+      const dV = Math.abs(dy);
+      if (dH < minDH) minDH = dH;
+      if (dV < minDV) minDV = dV;
+
+      // Siren lights flash alternating red/blue
+      u.redMat.color.setHex(flash ? 0xff1e38 : 0x33080e);
+      u.blueMat.color.setHex(flash ? 0x081a38 : 0x2299ff);
+      if (u.rotor) u.rotor.rotation.y += dt * 26;
+
+      // Despawn very far stragglers
+      if (dH > 420) {
+        u.mesh.removeFromParent();
+        this.units.splice(i, 1);
+        continue;
+      }
+
+      const desiredSpeed = u.air
+        ? Math.min(44, 24 + this.stars * 4)
+        : Math.min(34, 15 + this.stars * 3.8);
+      const targetHeading = Math.atan2(dx, dz);
+      let diff = targetHeading - u.heading;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      u.heading += Math.max(-dt * 2.8, Math.min(dt * 2.8, diff));
+
+      const stopDist = u.air ? 26 : 12;
+      const moveFactor = dH > stopDist ? 1 : 0.15;
+      const nx = Math.sin(u.heading), nz = Math.cos(u.heading);
+      u.vx += (nx * desiredSpeed * moveFactor - u.vx) * Math.min(1, dt * 3.2);
+      u.vz += (nz * desiredSpeed * moveFactor - u.vz) * Math.min(1, dt * 3.2);
+
+      u.x += u.vx * dt;
+      u.z += u.vz * dt;
+
+      if (u.air) {
+        const targetY = Math.max(24, playerPos.y + 8);
+        u.y += (targetY - u.y) * Math.min(1, dt * 2.0);
+      } else {
+        // Simple building avoidance push so police don't drive through intact towers
+        const near = this.controller.nearColliders(u.x, u.z, 5);
+        for (let k = 0; k < near.length; k++) {
+          const c = near[k];
+          if (c._destroyed || (c.maxY ?? 0) < 2.5) continue;
+          if (u.x > c.minX - 2.0 && u.x < c.maxX + 2.0 && u.z > c.minZ - 2.0 && u.z < c.maxZ + 2.0) {
+            const left = Math.abs(u.x - (c.minX - 2.0)), right = Math.abs((c.maxX + 2.0) - u.x);
+            const top = Math.abs(u.z - (c.minZ - 2.0)), bot = Math.abs((c.maxZ + 2.0) - u.z);
+            const m = Math.min(left, right, top, bot);
+            if (m === left) u.x = c.minX - 2.0;
+            else if (m === right) u.x = c.maxX + 2.0;
+            else if (m === top) u.z = c.minZ - 2.0;
+            else u.z = c.maxZ + 2.0;
+          }
+        }
+        u.y = 0.05;
+      }
+
+      u.mesh.position.set(u.x, u.y, u.z);
+      u.mesh.rotation.y = u.heading;
+
+      // Police firing / pursuit pressure
+      u.fireCooldown -= dt;
+      const fireRange = u.air ? 105 : 68;
+      if (u.fireCooldown <= 0 && dH < fireRange && dV < 42) {
+        u.fireCooldown = Math.max(1.1, 2.8 - this.stars * 0.3);
+        const from = new THREE.Vector3(u.x, u.y + 1.6, u.z);
+        const to = new THREE.Vector3(
+          playerPos.x + (Math.random() - 0.5) * 3.5,
+          playerPos.y + 1.1,
+          playerPos.z + (Math.random() - 0.5) * 3.5
+        );
+        this.destruction.spawnBeam(from, to, 0xffaa33, 0.08, 0.09);
+        if (Math.hypot(to.x - playerPos.x, to.z - playerPos.z) < 2.2) {
+          this.playerHp = Math.max(0, this.playerHp - (u.air ? 5 : 3));
+          this.hooks.onPlayerHit?.(this.playerHp);
+          triggerHaptic(18, 90);
+          if (this.playerHp <= 0) {
+            this.playerHp = this.maxPlayerHp;
+            this.clearWanted(false);
+          }
+        }
+      }
+    }
+
+    this.nearestDistH = minDH;
+    this.nearestDistV = minDV;
+
+    // Distance/Altitude Escape Logic:
+    // Reach >= 180m horizontally OR >= 85m vertically (e.g. flying high in Iron Man suit!) to safely escape
+    const safeByHoriz = this.units.length === 0 || minDH >= ESCAPE_DIST_H;
+    const safeByAlt = playerPos.y >= ESCAPE_DIST_V && minDV >= 55;
+    this.isEscaping = safeByHoriz || safeByAlt;
+
+    if (this.isEscaping) {
+      const needTime = ESCAPE_TIME_BASE + (this.stars - 1) * 0.65;
+      this.evadeTimer += dt;
+      if (this.evadeTimer >= needTime) {
+        this.clearWanted(true);
+      }
+    } else {
+      this.evadeTimer = Math.max(0, this.evadeTimer - dt * 0.5);
+    }
+  }
+}

@@ -1,0 +1,397 @@
+// Breakable street lamps & trees, car bonnet fire on building crashes, and killable NPC crime detection!
+import * as THREE from 'three/webgpu';
+import { triggerHaptic } from './device-profile.js';
+
+const CELL = 32;
+const ZERO_MAT = new THREE.Matrix4().makeScale(0, 0, 0);
+
+function cellKey(x, z) {
+  return `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+}
+
+// Hides an original instance inside either the mesh itself or its spatial chunks from scene-culling.js
+function hideInstancedProp(mesh, origIdx) {
+  if (!mesh || origIdx == null) return false;
+  const map = mesh.userData?._chunkIndexMap;
+  if (map) {
+    const entry = map.get(origIdx);
+    if (!entry) return false;
+    entry.chunk.setMatrixAt(entry.localIdx, ZERO_MAT);
+    entry.chunk.instanceMatrix.needsUpdate = true;
+    return true;
+  }
+  if (origIdx >= 0 && origIdx < mesh.count) {
+    mesh.setMatrixAt(origIdx, ZERO_MAT);
+    mesh.instanceMatrix.needsUpdate = true;
+    return true;
+  }
+  return false;
+}
+
+export class PropsAndDamageSystem {
+  constructor(scene, { controllerManager, streetDetails, trafficSystem, destructionSystem, policeSystem, onToast, onShake, onCrime }) {
+    this.scene = scene;
+    this.controller = controllerManager;
+    this.streetDetails = streetDetails;
+    this.traffic = trafficSystem;
+    this.destruction = destructionSystem;
+    this.police = policeSystem;
+    this.onToast = onToast;
+    this.onShake = onShake;
+    this.onCrime = onCrime;
+
+    this.group = new THREE.Group();
+    this.group.name = 'PropsAndDamage';
+    scene.add(this.group);
+
+    this.propsDestroyed = 0;
+    this.npcKilled = 0;
+    this.hoodDamage = 0;
+    this.criticalTimer = 0;
+    this.smokeTimer = 0;
+    this.carExplodedRecently = 0;
+
+    // 1. Spatial index of breakable lamps & trees
+    this.propGrid = new Map();
+    const addProp = (p) => {
+      const k = cellKey(p.x, p.z);
+      let list = this.propGrid.get(k);
+      if (!list) this.propGrid.set(k, (list = []));
+      list.push(p);
+    };
+    for (const l of streetDetails?.breakableLamps || []) addProp(l);
+    for (const t of streetDetails?.breakableTrees || []) addProp(t);
+
+    // 2. Pooled flying tumbling lamp poles & trees
+    this.fallingProps = [];
+    this.poleMat = new THREE.MeshStandardNodeMaterial({ color: 0x2f353c, roughness: 0.45, metalness: 0.72 });
+    this.bulbMat = new THREE.MeshBasicNodeMaterial({ color: 0xfff1c2 });
+    this.trunkMat = new THREE.MeshStandardNodeMaterial({ color: 0x5c4028, roughness: 0.9 });
+    this.leafMat = new THREE.MeshStandardNodeMaterial({ color: 0x3b6e35, roughness: 0.85 });
+    this.stumpMat = new THREE.MeshStandardNodeMaterial({ color: 0x453528, roughness: 0.92 });
+    this.redBurstMat = new THREE.MeshBasicNodeMaterial({ color: 0xff2233, transparent: true, opacity: 0.9 });
+
+    this.stumps = [];
+    this.stumpCursor = 0;
+    this.stumpGeo = new THREE.CylinderGeometry(0.22, 0.28, 0.45, 6);
+
+    // 3. Car Bonnet (Hood) Fire Visual attached to player car chassisPivot
+    this.car = controllerManager.entities.car;
+    this.hoodFireGroup = new THREE.Group();
+    this.hoodFireGroup.position.set(0, 0.94, 1.52); // Right on front bonnet/hood
+    this.hoodFireGroup.visible = false;
+
+    this.flameOuter = new THREE.Mesh(
+      new THREE.ConeGeometry(0.56, 1.15, 7),
+      new THREE.MeshBasicNodeMaterial({ color: 0xff5a12, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
+    this.flameOuter.position.y = 0.45;
+    this.flameInner = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 0.78, 6),
+      new THREE.MeshBasicNodeMaterial({ color: 0xffe46b, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
+    this.flameInner.position.y = 0.32;
+    this.hoodFireGroup.add(this.flameOuter, this.flameInner);
+    if (this.car?.chassisPivot) this.car.chassisPivot.add(this.hoodFireGroup);
+
+    // 4. Listen for real building collisions on the player car -> bonnet damage & fire!
+    const prevListener = controllerManager._collisionListener;
+    controllerManager.setCollisionListener((ev) => {
+      if (prevListener) prevListener(ev);
+      if (ev.a === this.car && ev.kind === 'building' && ev.speed > 2.0 && this.carExplodedRecently <= 0) {
+        const armorMult = controllerManager.activeVehicleId === 'muscle' ? 0.55 : 1.0;
+        const dmg = Math.min(0.50, Math.max(0.18, (ev.speed - 1.2) * 0.042)) * armorMult;
+        this.damageCarHood(dmg, 'building');
+      }
+    });
+  }
+
+  repairCar() {
+    this.hoodDamage = 0;
+    this.criticalTimer = 0;
+    this.carExplodedRecently = 0;
+    this.hoodFireGroup.visible = false;
+  }
+
+  damageCarHood(amount, reason = 'crash') {
+    if (this.carExplodedRecently > 0) return;
+    const prev = this.hoodDamage;
+    this.hoodDamage = Math.min(1.0, this.hoodDamage + amount);
+    if (reason === 'building') {
+      this.onShake?.(Math.min(0.65, 0.18 + amount * 1.1));
+      triggerHaptic(55, 210);
+      this.destruction.spawnSparks(
+        new THREE.Vector3(this.car.position.x + Math.sin(this.car.heading) * 1.9, this.car.position.y + 0.85, this.car.position.z + Math.cos(this.car.heading) * 1.9),
+        new THREE.Vector3(0, 1, 0),
+        10,
+        0xffb347,
+        16
+      );
+    }
+    if (prev < 0.30 && this.hoodDamage >= 0.30) {
+      this.onToast?.('ENGINE SMOKING!', '#fde047', 1600);
+    } else if (prev < 0.58 && this.hoodDamage >= 0.58) {
+      this.onToast?.('BONNET ON FIRE! REPAIR IN GARAGE', '#ff5a1a', 2400);
+    } else if (prev < 1.0 && this.hoodDamage >= 1.0) {
+      this.criticalTimer = 2.2;
+      this.onToast?.('ENGINE CRITICAL! EXPLODING...', '#ff2233', 2200);
+      triggerHaptic(180, 255);
+    }
+  }
+
+  explodeCar() {
+    const p = this.car.position.clone();
+    p.y += 1.0;
+    this.destruction.spawnFireball(p, 11.5, 0xff5a12, 0.85);
+    this.destruction.spawnFireball(p, 6.5, 0xffe46b, 0.45);
+    this.destruction.spawnShockwave(p, 18, 0xffaa44, 0.65);
+    for (let i = 0; i < 6; i++) {
+      this.destruction.spawnSmoke(p.x + (Math.random() - 0.5) * 4, p.y + 1, p.z + (Math.random() - 0.5) * 4, 3.5, 16, 0x262220, 2.8, 7);
+    }
+    this.destruction.spawnRubble(p, new THREE.Vector3(0, 1, 0), 8, 1.35, 0.8);
+    this.onShake?.(1.1);
+    triggerHaptic(220, 255);
+    this.police.addHeat(0.8);
+    this.car.speed = 0;
+    this.hoodDamage = 0;
+    this.criticalTimer = 0;
+    this.hoodFireGroup.visible = false;
+    this.carExplodedRecently = 1.5;
+    this.onToast?.('CAR EXPLODED! NEW ONE READY', '#ff6a1a', 2200);
+  }
+
+  spawnBrokenProp(prop, vx, vz) {
+    const isTree = prop.kind === 'tree';
+    const g = new THREE.Group();
+    if (isTree) {
+      const s = prop.scale || 1;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * s, 0.28 * s, 3.6 * s, 6), this.trunkMat);
+      trunk.position.y = 1.8 * s;
+      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75 * s, 0), this.leafMat);
+      crown.position.y = 4.3 * s;
+      g.add(trunk, crown);
+      // Leaf/wood burst
+      this.destruction.spawnSparks(new THREE.Vector3(prop.x, 1.8, prop.z), new THREE.Vector3(0, 1, 0), 10, 0x5aa64b, 14);
+      this.destruction.spawnSmoke(prop.x, 1.5, prop.z, 2.0, 7.5, 0x6b5c4a, 1.4, 4);
+    } else {
+      const h = prop.kind === 'cobraLamp' ? 6.8 : 3.8;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, h, 6), this.poleMat);
+      pole.position.y = h * 0.5;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 6, 6), this.bulbMat);
+      head.position.y = h;
+      g.add(pole, head);
+      // Glass/metal spark shower!
+      this.destruction.spawnSparks(new THREE.Vector3(prop.x, 2.2, prop.z), new THREE.Vector3(0, 1, 0), 12, 0xffe46b, 18);
+    }
+
+    // Small broken stump at base
+    let stump;
+    if (this.stumps.length < 30) {
+      stump = new THREE.Mesh(this.stumpGeo, isTree ? this.stumpMat : this.poleMat);
+      this.group.add(stump);
+      this.stumps.push(stump);
+    } else {
+      stump = this.stumps[this.stumpCursor++ % this.stumps.length];
+    }
+    stump.position.set(prop.x, 0.25, prop.z);
+    stump.scale.set(isTree ? 1.15 : 0.65, 1, isTree ? 1.15 : 0.65);
+
+    g.position.set(prop.x, prop.y || 0.2, prop.z);
+    this.group.add(g);
+    if (this.fallingProps.length >= 16) {
+      const old = this.fallingProps.shift();
+      old.mesh.removeFromParent();
+    }
+    const speed = Math.hypot(vx, vz) || 10;
+    this.fallingProps.push({
+      mesh: g,
+      vx: vx * 0.85 + (Math.random() - 0.5) * 4,
+      vy: 4.5 + Math.min(8, speed * 0.22),
+      vz: vz * 0.85 + (Math.random() - 0.5) * 4,
+      rx: (Math.random() > 0.5 ? 1 : -1) * (3.2 + Math.random() * 2.5),
+      rz: (Math.random() - 0.5) * 3.0,
+      life: 10.0,
+      rest: false
+    });
+  }
+
+  destroyProp(prop, vx, vz) {
+    if (!prop.alive) return;
+    prop.alive = false;
+    this.propsDestroyed++;
+    if (prop.kind === 'pedLamp') {
+      hideInstancedProp(this.streetDetails?.pedPosts, prop.idx);
+      hideInstancedProp(this.streetDetails?.pedGlobes, prop.idx);
+    }
+    this.spawnBrokenProp(prop, vx, vz);
+    this.police.addHeat(0.22);
+    this.onCrime?.('prop', prop);
+  }
+
+  // Called by destruction-system on explosions
+  blastArea(point, radius) {
+    const ix0 = Math.floor((point.x - radius) / CELL), ix1 = Math.floor((point.x + radius) / CELL);
+    const iz0 = Math.floor((point.z - radius) / CELL), iz1 = Math.floor((point.z + radius) / CELL);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const list = this.propGrid.get(`${ix},${iz}`);
+        if (!list) continue;
+        for (const p of list) {
+          if (!p.alive) continue;
+          const dx = p.x - point.x, dz = p.z - point.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= radius) {
+            const nx = dx / (d || 1), nz = dz / (d || 1);
+            this.destroyProp(p, nx * 16, nz * 16);
+          }
+        }
+      }
+    }
+    // Check NPCs inside weapon blast radius!
+    const peds = this.traffic?.peds;
+    if (peds && this.traffic?.killPed) {
+      let killedHere = 0;
+      for (let i = 0; i < peds.length; i++) {
+        const ped = peds[i];
+        if (!ped.placed || ped._killed) continue;
+        const dx = ped.x - point.x, dz = ped.z - point.z;
+        const d = Math.hypot(dx, dz);
+        if (d <= Math.max(2.6, radius)) {
+          const nx = dx / (d || 1), nz = dz / (d || 1);
+          if (this.traffic.killPed(ped, nx * 22, nz * 22)) {
+            this.recordNpcKill(ped.x, ped.z);
+            killedHere++;
+          }
+        }
+      }
+      if (killedHere > 0) {
+        this.onToast?.(`CRIME! ${killedHere} NPC DOWN · +★`, '#ff3b30', 1700);
+      }
+    }
+  }
+
+  recordNpcKill(x, z) {
+    this.npcKilled++;
+    this.destruction.spawnSparks(new THREE.Vector3(x, 1.0, z), new THREE.Vector3(0, 1, 0), 8, 0xff2233, 12);
+    this.police.addHeat(0.95);
+    this.onShake?.(0.22);
+    triggerHaptic(45, 200);
+    this.onCrime?.('npc');
+  }
+
+  update(dt, elapsed) {
+    if (this.carExplodedRecently > 0) this.carExplodedRecently -= dt;
+
+    // 1. Update player car smashing lamps, trees, and NPCs!
+    const mode = this.controller.activeMode;
+    if (mode === 'car' || mode === 'cyclist') {
+      const ent = this.controller.getActiveEntity();
+      const spd = Math.abs(ent.speed || 0);
+      if (spd >= 2.2) {
+        const px = ent.position.x, pz = ent.position.z;
+        const vx = Math.sin(ent.heading) * ent.speed;
+        const vz = Math.cos(ent.heading) * ent.speed;
+        const reach = mode === 'car' ? 2.35 : 1.15;
+
+        // Break lamps & trees
+        const ix0 = Math.floor((px - reach) / CELL), ix1 = Math.floor((px + reach) / CELL);
+        const iz0 = Math.floor((pz - reach) / CELL), iz1 = Math.floor((pz + reach) / CELL);
+        for (let ix = ix0; ix <= ix1; ix++) {
+          for (let iz = iz0; iz <= iz1; iz++) {
+            const list = this.propGrid.get(`${ix},${iz}`);
+            if (!list) continue;
+            for (const p of list) {
+              if (!p.alive) continue;
+              if (Math.hypot(p.x - px, p.z - pz) <= reach) {
+                this.destroyProp(p, vx, vz);
+                // Slight slowdown (Titan Armored barely feels it!)
+                const drag = this.controller.activeVehicleId === 'muscle' ? 0.94 : 0.78;
+                ent.speed *= drag;
+                if (mode === 'car') this.damageCarHood(0.06, 'prop');
+                this.onShake?.(0.26);
+                triggerHaptic(40, 190);
+              }
+            }
+          }
+        }
+
+        // Run over NPCs -> killable + crime Wanted Stars!
+        if (spd >= 3.8 && this.traffic?.peds && this.traffic?.killPed) {
+          const hitR = mode === 'car' ? 2.25 : 1.1;
+          for (let i = 0; i < this.traffic.peds.length; i++) {
+            const ped = this.traffic.peds[i];
+            if (!ped.placed || ped._killed) continue;
+            if (Math.hypot(ped.x - px, ped.z - pz) <= hitR) {
+              if (this.traffic.killPed(ped, vx * 1.25, vz * 1.25)) {
+                this.recordNpcKill(ped.x, ped.z);
+                this.onToast?.('CRIME! NPC HIT · WANTED +★', '#ff3b30', 1700);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Car Bonnet Steam / Fire / Critical Countdown
+    if (this.hoodDamage >= 0.30 && this.car) {
+      this.smokeTimer -= dt;
+      if (this.smokeTimer <= 0) {
+        this.smokeTimer = this.hoodDamage >= 0.58 ? 0.08 : 0.16;
+        const hx = this.car.position.x + Math.sin(this.car.heading) * 1.55;
+        const hz = this.car.position.z + Math.cos(this.car.heading) * 1.55;
+        const hy = this.car.position.y + 1.05;
+        const dark = this.hoodDamage >= 0.58;
+        this.destruction.spawnSmoke(hx, hy, hz, dark ? 1.1 : 0.7, dark ? 4.4 : 2.6, dark ? 0x1f1c1a : 0xd0d5db, dark ? 1.1 : 0.8, 3.6);
+      }
+      if (this.hoodDamage >= 0.58) {
+        this.hoodFireGroup.visible = true;
+        const f = 0.82 + Math.sin(elapsed * 32) * 0.22 + Math.cos(elapsed * 19) * 0.14;
+        const intensity = Math.min(1.5, 0.7 + (this.hoodDamage - 0.58) * 1.8);
+        this.flameOuter.scale.set(intensity, f * intensity, intensity);
+        this.flameInner.scale.set(intensity, (f + 0.15) * intensity, intensity);
+      } else {
+        this.hoodFireGroup.visible = false;
+      }
+    } else {
+      this.hoodFireGroup.visible = false;
+    }
+
+    if (this.criticalTimer > 0) {
+      this.criticalTimer -= dt;
+      if (this.criticalTimer <= 0) {
+        this.explodeCar();
+      }
+    }
+
+    // 3. Animate tumbling fallen lamps & trees
+    for (let i = this.fallingProps.length - 1; i >= 0; i--) {
+      const fp = this.fallingProps[i];
+      fp.life -= dt;
+      if (fp.life <= 0) {
+        fp.mesh.removeFromParent();
+        this.fallingProps.splice(i, 1);
+        continue;
+      }
+      if (fp.rest) continue;
+      fp.vy -= 24 * dt;
+      fp.mesh.position.x += fp.vx * dt;
+      fp.mesh.position.y += fp.vy * dt;
+      fp.mesh.position.z += fp.vz * dt;
+      fp.mesh.rotation.x += fp.rx * dt;
+      fp.mesh.rotation.z += fp.rz * dt;
+      if (fp.mesh.position.y <= 0.35) {
+        fp.mesh.position.y = 0.35;
+        if (Math.abs(fp.vy) > 2.5) {
+          fp.vy = -fp.vy * 0.25;
+          fp.vx *= 0.58;
+          fp.vz *= 0.58;
+          fp.rx *= 0.5;
+          fp.rz *= 0.5;
+        } else {
+          fp.vy = fp.vx = fp.vz = 0;
+          fp.rest = true;
+        }
+      }
+    }
+  }
+}

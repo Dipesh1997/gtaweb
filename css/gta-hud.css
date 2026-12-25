@@ -1,0 +1,743 @@
+/* Station Elevator UP / DOWN button & side-cam ride bar */
+#btn-elevator {
+  padding: 10px 14px !important;
+  border-radius: 14px !important;
+  border: 2px solid #facc15 !important;
+  background: linear-gradient(135deg, #ca8a04, #a16207) !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.04em !important;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.6) !important;
+}
+#btn-elevator[hidden] { display: none !important; }
+
+#elev-hud {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 250px;
+  padding: 9px 16px;
+  border-radius: 14px;
+  background: rgba(10, 16, 28, 0.94);
+  border: 2px solid #facc15;
+  color: #fef08a;
+  text-align: center;
+  z-index: 73;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+#elev-hud.hidden { display: none; }
+#elev-hud-label { font-size: 12px; font-weight: 900; margin-bottom: 6px; }
+#elev-hud-track { width: 100%; height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+#elev-hud-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #facc15, #38bdf8); }
+
+/* 60s Automated City Exploration Simulator Button & HUD */
+.gta-pill-btn.sim {
+  border-color: rgba(167, 139, 250, 0.78);
+  color: #ddd6fe;
+  background: rgba(46, 16, 101, 0.88);
+}
+.gta-pill-btn.sim.active {
+  border-color: #f472b6;
+  background: linear-gradient(135deg, #7c3aed, #db2777);
+  color: #ffffff;
+}
+#sim-hud {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 280px;
+  max-width: 56vw;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: rgba(15, 10, 32, 0.94);
+  border: 2px solid #a78bfa;
+  color: #f5f3ff;
+  text-align: center;
+  z-index: 72;
+  pointer-events: auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+#sim-hud.hidden { display: none; }
+#sim-hud-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+#sim-hud-label { font-size: 12px; font-weight: 900; color: #ddd6fe; white-space: nowrap; }
+#btn-stop-sim {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(220, 38, 38, 0.85);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 900;
+}
+#sim-hud-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+#sim-hud-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #a78bfa, #38bdf8, #34d399);
+}
+#sim-hud-time { font-size: 10px; font-weight: 800; color: #c4b5fd; margin-top: 3px; }
+
+/* Station Boarding Button, ETA Pill & 10s Top-Side Train Transit HUD */
+#btn-board-train {
+  padding: 12px 16px !important;
+  border-radius: 14px !important;
+  border: 2px solid #38bdf8 !important;
+  background: linear-gradient(135deg, #0284c7, #1d4ed8) !important;
+  color: #ffffff !important;
+  font-size: 13px !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.05em !important;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.72) !important;
+  animation: stealPulse 0.8s infinite alternate;
+}
+#btn-board-train[hidden] { display: none !important; }
+
+#station-eta-pill {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(10, 16, 28, 0.90);
+  border: 1.5px solid rgba(56, 189, 248, 0.7);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  z-index: 44;
+  white-space: nowrap;
+}
+#station-eta-pill.ready {
+  border-color: #34d399;
+  color: #6ee7b7;
+  background: rgba(6, 40, 32, 0.92);
+}
+#station-eta-pill.hidden { display: none; }
+
+#train-fade {
+  position: fixed;
+  inset: 0;
+  background: #020617;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 65;
+}
+
+#train-ride-hud {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 280px;
+  max-width: 90vw;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: rgba(8, 14, 26, 0.94);
+  border: 2px solid #38bdf8;
+  color: #e0f2fe;
+  text-align: center;
+  z-index: 70;
+  pointer-events: auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+#train-ride-hud.hidden { display: none; }
+#train-ride-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+#train-ride-label { font-size: 13px; font-weight: 900; color: #7dd3fc; }
+#btn-skip-ride {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+#train-ride-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+#train-ride-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+}
+#train-ride-time { font-size: 11px; font-weight: 800; color: #bae6fd; margin-top: 3px; }
+
+/* Station Teleport Confirmation Dialog inside Full Map */
+#station-confirm-modal {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 220;
+  width: min(320px, 88vw);
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(10, 15, 26, 0.96);
+  border: 2px solid #38bdf8;
+  color: #f8fafc;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.78);
+  font-family: system-ui, -apple-system, Roboto, sans-serif;
+}
+#station-confirm-modal.hidden { display: none; }
+#station-confirm-title { font-size: 16px; font-weight: 900; color: #7dd3fc; margin-bottom: 4px; }
+#station-confirm-sub { font-size: 12px; color: #cbd5e1; margin-bottom: 14px; }
+#station-confirm-actions { display: flex; gap: 10px; justify-content: center; }
+#station-confirm-actions button {
+  flex: 1;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 900;
+  border: none;
+  letter-spacing: 0.04em;
+}
+#btn-st-cancel { background: rgba(255, 255, 255, 0.14); color: #f8fafc; }
+#btn-st-confirm { background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; }
+
+/* Mobile WebView performance killer fix: disable multi-pass backdrop-filter blurs over live WebGPU canvas! */
+.panel, .gta-hud *, .gta-modal, #gta-mission-card, #gta-escape-bar, .gta-pill-btn, .gta-round-btn {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* GTA Mobile HUD & Panels for Slop NYC Destruction (Moto G62 Landscape 2400x1080) */
+
+.gta-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gta-hud button {
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Center Aim Reticle */
+#gta-reticle {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  z-index: 35;
+}
+#gta-reticle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  background: #35e6ff;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+#gta-reticle.hit-flash {
+  border-color: #ff5522;
+  transform: translate(-50%, -50%) scale(1.25);
+}
+
+/* Top-Center: Wanted Stars + Escape Bar + Health */
+#gta-wanted-wrap {
+  position: fixed;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+#gta-stars {
+  display: flex;
+  gap: 5px;
+  font-size: 19px;
+  line-height: 1;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+.gta-star {
+  color: rgba(255, 255, 255, 0.22);
+  transition: transform 0.15s, color 0.15s;
+}
+.gta-star.active {
+  color: #ffbe14;
+  transform: scale(1.1);
+}
+.gta-star.flashing {
+  animation: policeFlash 0.45s infinite alternate;
+}
+@keyframes policeFlash {
+  from { color: #ff2b3d; transform: scale(1.15); }
+  to { color: #38a5ff; transform: scale(1.0); }
+}
+.gta-star.escaping {
+  animation: escapeBlink 0.55s infinite alternate;
+}
+@keyframes escapeBlink {
+  from { color: #34d399; opacity: 1; }
+  to { color: #facc15; opacity: 0.4; }
+}
+
+#gta-escape-bar {
+  display: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(255, 70, 70, 0.65);
+  backdrop-filter: blur(8px);
+}
+#gta-escape-bar.show { display: inline-flex; align-items: center; gap: 6px; }
+#gta-escape-bar.safe {
+  border-color: rgba(52, 211, 153, 0.9);
+  color: #6ee7b7;
+}
+
+/* Top-Left Mission & Cash Pill */
+#gta-mission-card {
+  position: fixed;
+  top: 54px;
+  left: 10px;
+  max-width: 212px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.78);
+  border: 1px solid rgba(255, 190, 20, 0.45);
+  color: #f8fafc;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+}
+.gta-cash-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+#gta-cash {
+  color: #4ade80;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+#gta-hp-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+#gta-hp-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ef4444, #22c55e);
+  transition: width 0.15s;
+}
+#gta-mission-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffbe14;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+#gta-mission-desc {
+  font-size: 11px;
+  color: #e2e8f0;
+  line-height: 1.25;
+  margin-top: 2px;
+}
+#gta-mission-prog-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+#gta-mission-prog-track {
+  flex: 1;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 99px;
+  overflow: hidden;
+}
+#gta-mission-prog-fill {
+  height: 100%;
+  width: 0%;
+  background: #ffbe14;
+  transition: width 0.2s;
+}
+#gta-mission-prog-text {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fcd34d;
+  white-space: nowrap;
+}
+
+/* Top-Right Action Quick Buttons: Garage, Weapons, Reset City, GFX */
+#gta-quick-bar {
+  position: fixed;
+  top: 52px;
+  right: 10px;
+  display: flex;
+  gap: 5px;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+.gta-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 16, 26, 0.86);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gta-pill-btn:active { transform: scale(0.95); }
+.gta-pill-btn.garage { border-color: rgba(255, 190, 20, 0.65); color: #fde047; }
+.gta-pill-btn.weapons { border-color: rgba(56, 189, 248, 0.65); color: #7dd3fc; }
+.gta-pill-btn.danger { border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; }
+
+/* Right-Side Combat & Flight Thumb Controls */
+#gta-action-pad {
+  position: fixed;
+  right: 14px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.gta-round-btn[hidden] {
+  display: none !important;
+}
+.gta-action-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.gta-round-btn {
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(12, 16, 26, 0.78);
+  color: #fff;
+  font-weight: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  line-height: 1.05;
+}
+.gta-round-btn:active, .gta-round-btn.pressed {
+  transform: scale(0.92);
+}
+#btn-fire {
+  width: 78px;
+  height: 78px;
+  border-color: #ff453a;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 85, 45, 0.9), rgba(165, 20, 20, 0.88));
+  font-size: 13px;
+  letter-spacing: 0.05em;
+}
+#btn-fire .w-ico { font-size: 24px; }
+#btn-weapon-cycle {
+  width: 52px;
+  height: 52px;
+  border-color: #38bdf8;
+  font-size: 9px;
+}
+#btn-weapon-cycle .w-ico { font-size: 18px; }
+#btn-fly-toggle {
+  width: 56px;
+  height: 56px;
+  border-color: #facc15;
+  background: rgba(180, 20, 28, 0.82);
+  font-size: 10px;
+}
+#btn-fly-toggle.active {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  border-color: #7dd3fc;
+}
+#btn-boost {
+  width: 56px;
+  height: 56px;
+  border-color: #38bdf8;
+  background: rgba(15, 23, 42, 0.85);
+  font-size: 10px;
+}
+#btn-boost.active {
+  background: linear-gradient(135deg, #f97316, #ef4444);
+  border-color: #fde047;
+}
+#btn-jump-up, #btn-fly-down {
+  width: 48px;
+  height: 48px;
+  font-size: 16px;
+}
+#btn-exit-vehicle {
+  width: 56px;
+  height: 42px;
+  border-radius: 14px;
+  border-color: #f87171;
+  background: rgba(127, 29, 29, 0.88);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+#btn-steal-enter {
+  width: 68px;
+  height: 52px;
+  border-radius: 16px;
+  border-color: #4ade80;
+  background: linear-gradient(135deg, rgba(22, 163, 74, 0.92), rgba(21, 128, 61, 0.92));
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  animation: stealPulse 0.9s infinite alternate;
+}
+@keyframes stealPulse {
+  from { transform: scale(1.0); }
+  to { transform: scale(1.06); }
+}
+
+/* Auto-hide bottom mode bar by default; reveal smoothly for 5s when changing vehicle */
+#mode-switch {
+  opacity: 0 !important;
+  transform: translateY(28px) scale(0.84) !important;
+  pointer-events: none !important;
+  transition: opacity 0.3s ease, transform 0.3s ease !important;
+}
+#mode-switch.show-mode-bar {
+  opacity: 1 !important;
+  transform: translateY(0) scale(0.84) !important;
+  pointer-events: auto !important;
+}
+
+/* Modal Drawers (Garage & Weapons Bag) */
+.gta-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 7, 14, 0.72);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+.gta-modal.hidden { display: none; }
+.gta-modal-box {
+  width: min(640px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  border-radius: 16px;
+  padding: 14px 16px 16px;
+  background: rgba(12, 16, 26, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+.gta-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.gta-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #ffbe14;
+}
+.gta-close {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-weight: 800;
+  font-size: 12px;
+}
+.gta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 580px) {
+  .gta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.gta-card {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f8fafc;
+  border-radius: 12px;
+  padding: 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gta-card.selected {
+  border-color: #ffbe14;
+  background: rgba(255, 190, 20, 0.15);
+}
+.gta-card.ironman-card {
+  border-color: rgba(225, 29, 72, 0.65);
+  background: linear-gradient(135deg, rgba(184, 13, 24, 0.24), rgba(217, 168, 78, 0.12));
+}
+.gta-card .c-ico { font-size: 24px; line-height: 1.1; }
+.gta-card .c-name { font-size: 13px; font-weight: 800; }
+.gta-card .c-sub { font-size: 10px; color: #94a3b8; }
+.gta-card .c-badge {
+  display: inline-block;
+  margin-top: 3px;
+  align-self: flex-start;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 900;
+  background: rgba(255, 190, 20, 0.22);
+  color: #fde047;
+}
+.gta-style-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.gta-style-btn {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+}
+.gta-style-btn.active { border-color: #5be8ff; color: #5be8ff; background: rgba(91, 232, 255, 0.14); }
+
+/* Center Toast Banner */
+#gta-toast {
+  position: fixed;
+  top: 22%;
+  left: 50%;
+  transform: translate(-50%, -10px);
+  padding: 10px 22px;
+  border-radius: 12px;
+  background: rgba(10, 14, 22, 0.9);
+  border: 2px solid #ffbe14;
+  color: #fde047;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s, transform 0.25s;
+  z-index: 80;
+}
+#gta-toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* Compact existing desktop chrome on small phones so gameplay stays unobstructed */
+@media (max-height: 520px), (max-width: 980px) {
+  .hud-top-left { top: 8px !important; left: 10px !important; }
+  .hud-top-left .repo-link { display: none; }
+  .hud-top-left .brand-subtitle { font-size: 10px; }
+  .hud-top-left .brand { padding: 4px 8px; }
+  .hud-top-left h1 { font-size: 12px; }
+  .hud-top-right { top: 8px !important; right: 10px !important; transform: scale(0.84); transform-origin: top right; }
+  #hud-controls-hint { display: none !important; }
+  .hud-bottom-center { bottom: 6px; }
+  .mode-switch { transform: scale(0.84); transform-origin: bottom center; }
+  #minimap-card, .radar {
+    display: block !important;
+    width: 96px !important;
+    height: 96px !important;
+    border-radius: 14px !important;
+    border: 2px solid rgba(255, 190, 20, 0.72) !important;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6) !important;
+    overflow: hidden !important;
+    pointer-events: auto !important;
+  }
+  .radar-key { display: none !important; }
+  .hud-bottom-left {
+    display: block !important;
+    bottom: 10px !important;
+    left: 176px !important;
+    z-index: 34 !important;
+    pointer-events: auto !important;
+  }
+  body.touch-enabled .hud-bottom-left,
+  body.touch-enabled .radar {
+    display: block !important;
+  }
+  .hud-bottom-right { display: none !important; }
+  .hud-top-right .seg-label, .hud-top-right .tool-label, .hud-top-right kbd { display: none; }
+  .touch-look-hint { display: none !important; }
+  .touch-actions { display: none !important; }
+  .touch-movement { left: 14px !important; bottom: 16px !important; transform: scale(0.92); transform-origin: bottom left; }
+  .touch-caption { display: none !important; }
+  #hud-location { display: none !important; }
+}

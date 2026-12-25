@@ -1,0 +1,994 @@
+// Game Hub: wires DestructionSystem, PoliceSystem, MissionsSystem, Garage (incl. Iron Man Suit),
+// Weapons Bag, mobile touch action controls, Wanted stars, Escape distance bar, and Mission Toast!
+import * as THREE from 'three/webgpu';
+import { DestructionSystem } from './destruction-system.js';
+import { PoliceSystem, ESCAPE_DIST_H, ESCAPE_DIST_V } from './police-system.js';
+import { MissionsSystem } from './missions-system.js';
+import { WEAPONS } from './weapons-system.js';
+import { GARAGE_VEHICLES } from './garage-system.js';
+import { SUIT_STYLES } from './iron-man-suit.js';
+import { GFX, PRESETS, setGraphicsPreset, triggerHaptic } from './device-profile.js';
+import { PropsAndDamageSystem } from './props-and-damage.js';
+import { CitySimulator } from './city-simulator.js';
+
+export function initGameHub({ scene, controllerManager, cameraSystem, allColliders, buildingSlices, streetDetails, trafficSystem, onSelectMode, onOpenMap }) {
+  let activeWeaponIdx = 2; // Start with Grenade Launcher so explosions immediately pop! (all 6 in Weapons Bag)
+  let activeSuitStyle = 'mk85';
+  let fireHeld = false;
+  let fireCooldown = 0;
+  let toastTimer = null;
+
+  // --- Toast Helper ---
+  let toastEl = null;
+  function showToast(text, color = '#fde047', duration = 2200) {
+    if (!toastEl) return;
+    toastEl.textContent = text;
+    toastEl.style.borderColor = color;
+    toastEl.style.color = color;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), duration);
+  }
+
+  // --- Core Gameplay Systems ---
+  const missions = new MissionsSystem(scene, (ev) => {
+    if (ev.type === 'complete') {
+      showToast(`MISSION PASSED! +$${ev.mission.reward}`, '#4ade80', 3000);
+      triggerHaptic(180, 255);
+    }
+  });
+
+  const destruction = new DestructionSystem(scene, allColliders, buildingSlices, {
+    onDamage: (dmg) => missions.recordDamage(dmg),
+    onCollapse: () => {
+      missions.recordCollapse();
+      showToast('BUILDING COLLAPSED! +$2,500', '#ff6a1a', 1800);
+      missions.addCash(2500);
+    },
+    onShake: (amt) => cameraSystem.addShake(amt),
+    onHeat: (h) => police.addHeat(h),
+    getPoliceTargets: () => police.getTargets(),
+    onHitPolice: (u, dmg, origin) => police.damageUnit(u, dmg, origin),
+    onBlastCars: (pt, r, dmg) => {
+      // Shove player car slightly if standing right on a huge blast
+      const ent = controllerManager.getActiveEntity();
+      const d = Math.hypot(ent.position.x - pt.x, ent.position.z - pt.z);
+      if (d < r * 0.7 && dmg > 150 && controllerManager.activeMode === 'car') {
+        cameraSystem.addShake(0.6);
+        propsDamage?.damageCarHood(0.32, 'blast');
+      }
+      void trafficSystem;
+    },
+    onBlastArea: (pt, r) => {
+      propsDamage?.blastArea(pt, r);
+      beachRef?.damageNear?.(pt, r, 120);
+    }
+  });
+
+  const police = new PoliceSystem(scene, controllerManager, destruction, {
+    onEvaded: (stars) => {
+      const bonus = missions.recordEvaded(stars);
+      showToast(`EVADED POLICE! +$${bonus}`, '#34d399', 2600);
+      triggerHaptic(120, 200);
+    },
+    onUnitDestroyed: () => {
+      missions.recordPoliceDestroyed();
+      showToast('POLICE UNIT DESTROYED +$500', '#38bdf8', 1600);
+    },
+    onPlayerHit: () => {
+      cameraSystem.addShake(0.28);
+      if (controllerManager.activeMode === 'car') propsDamage?.damageCarHood(0.05, 'gunfire');
+    }
+  });
+
+  const propsDamage = new PropsAndDamageSystem(scene, {
+    controllerManager,
+    streetDetails,
+    trafficSystem,
+    destructionSystem: destruction,
+    policeSystem: police,
+    onToast: showToast,
+    onShake: (amt) => cameraSystem.addShake(amt),
+    onCrime: (type) => {
+      if (type === 'npc') missions.addCash(0);
+    }
+  });
+
+  // --- Build Mobile GTA HUD DOM ---
+  const hud = document.createElement('div');
+  hud.className = 'gta-hud';
+  hud.innerHTML = `
+    <div id="gta-reticle"></div>
+    <div id="gta-toast"></div>
+    <div id="train-fade"></div>
+
+    <div id="train-ride-hud" class="hidden">
+      <div id="train-ride-row">
+        <span id="train-ride-label">🚆 TRANSIT</span>
+        <button id="btn-skip-ride" type="button">SKIP</button>
+      </div>
+      <div id="train-ride-track"><div id="train-ride-fill"></div></div>
+      <div id="train-ride-time">10.0s</div>
+    </div>
+
+    <div id="station-eta-pill" class="hidden"></div>
+
+    <div id="sim-hud" class="hidden">
+      <div id="sim-hud-row">
+        <span id="sim-hud-label">🎬 SIMULATING</span>
+        <button id="btn-stop-sim" type="button">STOP</button>
+      </div>
+      <div id="sim-hud-track"><div id="sim-hud-fill"></div></div>
+      <div id="sim-hud-time">60.0s</div>
+    </div>
+
+    <div id="elev-hud" class="hidden">
+      <div id="elev-hud-label">🛗 ELEVATOR</div>
+      <div id="elev-hud-track"><div id="elev-hud-fill"></div></div>
+    </div>
+
+    <div id="gta-wanted-wrap">
+      <div id="gta-stars" aria-label="Wanted level">
+        <span class="gta-star">★</span><span class="gta-star">★</span><span class="gta-star">★</span><span class="gta-star">★</span><span class="gta-star">★</span>
+      </div>
+      <div id="gta-escape-bar"></div>
+    </div>
+
+    <div id="gta-mission-card">
+      <div class="gta-cash-row">
+        <span id="gta-cash">$0</span>
+        <span id="gta-stats-mini">🏚 0</span>
+      </div>
+      <div id="gta-hp-track"><div id="gta-hp-fill"></div></div>
+      <div id="gta-mission-title">MISSION</div>
+      <div id="gta-mission-desc"></div>
+      <div id="gta-mission-prog-wrap">
+        <div id="gta-mission-prog-track"><div id="gta-mission-prog-fill"></div></div>
+        <span id="gta-mission-prog-text"></span>
+      </div>
+    </div>
+
+    <div id="gta-quick-bar">
+      <button id="btn-open-map-gta" class="gta-pill-btn" type="button" title="Open Full Map">🗺 MAP</button>
+      <button id="btn-simulate" class="gta-pill-btn sim" type="button" title="60s Auto City Simulation">🎬 SIM</button>
+      <button id="btn-open-garage" class="gta-pill-btn garage" type="button">🤖 GARAGE</button>
+      <button id="btn-open-weapons" class="gta-pill-btn weapons" type="button">💼 BAG</button>
+      <button id="btn-reset-city" class="gta-pill-btn danger" type="button" title="Rebuild destroyed buildings">♻</button>
+      <button id="btn-gfx-cycle" class="gta-pill-btn" type="button" title="Graphics preset">⚙ ${GFX.id.toUpperCase()}</button>
+    </div>
+
+    <div id="gta-action-pad">
+      <div class="gta-action-row">
+        <button id="btn-exit-vehicle" class="gta-round-btn" type="button" hidden>EXIT</button>
+        <button id="btn-fly-down" class="gta-round-btn" type="button" hidden>▼</button>
+        <button id="btn-jump-up" class="gta-round-btn" type="button">▲</button>
+        <button id="btn-fly-toggle" class="gta-round-btn" type="button" hidden>FLY</button>
+      </div>
+      <div class="gta-action-row">
+        <button id="btn-elevator" class="gta-pill-btn" type="button" hidden>🛗 UP</button>
+        <button id="btn-board-train" class="gta-pill-btn" type="button" hidden>🚆 BOARD</button>
+        <button id="btn-steal-enter" class="gta-round-btn" type="button" hidden><span>🚗</span><span id="steal-lbl">ENTER</span></button>
+        <button id="btn-boost" class="gta-round-btn" type="button" hidden>BOOST</button>
+        <button id="btn-weapon-cycle" class="gta-round-btn" type="button"><span class="w-ico">💣</span><span id="w-cycle-lbl">BAG</span></button>
+        <button id="btn-fire" class="gta-round-btn" type="button"><span class="w-ico">🔥</span><span>FIRE</span></button>
+      </div>
+    </div>
+
+    <div id="gta-garage-modal" class="gta-modal hidden" role="dialog" aria-label="Garage">
+      <div class="gta-modal-box">
+        <div class="gta-modal-head">
+          <h3>GARAGE &amp; IRON MAN SUIT</h3>
+          <button id="btn-close-garage" class="gta-close" type="button">CLOSE</button>
+        </div>
+        <div id="gta-garage-grid" class="gta-grid"></div>
+        <div class="gta-style-row" id="gta-suit-styles"></div>
+      </div>
+    </div>
+
+    <div id="gta-weapons-modal" class="gta-modal hidden" role="dialog" aria-label="Weapons Bag">
+      <div class="gta-modal-box">
+        <div class="gta-modal-head">
+          <h3>WEAPONS BAG (DIFFERENT BLASTS)</h3>
+          <button id="btn-close-weapons" class="gta-close" type="button">CLOSE</button>
+        </div>
+        <div id="gta-weapons-grid" class="gta-grid"></div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(hud);
+
+  toastEl = hud.querySelector('#gta-toast');
+  const reticleEl = hud.querySelector('#gta-reticle');
+  const starsEls = [...hud.querySelectorAll('.gta-star')];
+  const escapeBar = hud.querySelector('#gta-escape-bar');
+  const cashEl = hud.querySelector('#gta-cash');
+  const statsMiniEl = hud.querySelector('#gta-stats-mini');
+  const hpFill = hud.querySelector('#gta-hp-fill');
+  const mTitle = hud.querySelector('#gta-mission-title');
+  const mDesc = hud.querySelector('#gta-mission-desc');
+  const mProgFill = hud.querySelector('#gta-mission-prog-fill');
+  const mProgText = hud.querySelector('#gta-mission-prog-text');
+  const fireBtn = hud.querySelector('#btn-fire');
+  const weaponCycleBtn = hud.querySelector('#btn-weapon-cycle');
+  const flyToggleBtn = hud.querySelector('#btn-fly-toggle');
+  const boostBtn = hud.querySelector('#btn-boost');
+  const jumpUpBtn = hud.querySelector('#btn-jump-up');
+  const flyDownBtn = hud.querySelector('#btn-fly-down');
+  const exitBtn = hud.querySelector('#btn-exit-vehicle');
+  const stealBtn = hud.querySelector('#btn-steal-enter');
+  const stealLbl = hud.querySelector('#steal-lbl');
+  const boardTrainBtn = hud.querySelector('#btn-board-train');
+  const trainRideHud = hud.querySelector('#train-ride-hud');
+  const trainRideLabel = hud.querySelector('#train-ride-label');
+  const trainRideFill = hud.querySelector('#train-ride-fill');
+  const trainRideTime = hud.querySelector('#train-ride-time');
+  const trainFadeEl = hud.querySelector('#train-fade');
+  const stationEtaPill = hud.querySelector('#station-eta-pill');
+  const skipRideBtn = hud.querySelector('#btn-skip-ride');
+  const elevBtn = hud.querySelector('#btn-elevator');
+  const elevHud = hud.querySelector('#elev-hud');
+  const elevHudLabel = hud.querySelector('#elev-hud-label');
+  const elevHudFill = hud.querySelector('#elev-hud-fill');
+  let elevTarget = null;
+  let elevRiding = false;
+
+  elevBtn.addEventListener('click', () => {
+    if (!railwayRef || !elevTarget) return;
+    if (controllerManager.activeMode === 'car' || controllerManager.activeMode === 'cyclist') onSelectMode?.('person');
+    const active = controllerManager.getActiveEntity();
+    const ok = railwayRef.rideElevator(elevTarget.stationIdx, elevTarget.direction, {
+      onComplete: (st, dir) => {
+        elevRiding = false;
+        const p = controllerManager.entities.person;
+        onSelectMode?.('person');
+        if (dir === 'up') {
+          p.position.set(st.spawnX, st.platformY, st.spawnZ);
+          p.heading = st.spawnYaw;
+          p._onRoof = true;
+          p.rig?.reset?.(st.spawnX, st.spawnZ, st.spawnYaw, () => st.platformY, controllerManager);
+          showToast(`ARRIVED: ${st.name.toUpperCase()} PLATFORM`, '#38bdf8', 2200);
+        } else {
+          const gy = controllerManager.getGroundHeight(st.elevOutX, st.elevOutZ, 'person');
+          p.position.set(st.elevOutX, gy, st.elevOutZ);
+          p.heading = st.yaw;
+          p._onRoof = false;
+          p.rig?.reset?.(st.elevOutX, st.elevOutZ, st.yaw, () => gy, controllerManager);
+          showToast(`EXITED: ${st.name.toUpperCase()} TO STREET`, '#4ade80', 1800);
+        }
+        p.speed = 0;
+        p.verticalVel = 0;
+        if (p.mesh) { p.mesh.visible = true; p.mesh.position.copy(p.position); p.mesh.rotation.y = p.heading; }
+        cameraSystem.resetForTeleport();
+        triggerHaptic(55, 190);
+      }
+    });
+    if (!ok) return;
+    elevRiding = true;
+    elevBtn.hidden = true;
+    if (active.mesh) active.mesh.visible = false;
+    triggerHaptic(45, 170);
+  });
+  const simBtn = hud.querySelector('#btn-simulate');
+  const simHud = hud.querySelector('#sim-hud');
+  const simHudLabel = hud.querySelector('#sim-hud-label');
+  const simHudFill = hud.querySelector('#sim-hud-fill');
+  const simHudTime = hud.querySelector('#sim-hud-time');
+  const stopSimBtn = hud.querySelector('#btn-stop-sim');
+  let railwayRef = null;
+  let beachRef = null;
+  let boardingActive = false;
+
+  const simulator = new CitySimulator({
+    controllerManager,
+    cameraSystem,
+    onSelectMode: (m) => onSelectMode?.(m),
+    onToast: showToast
+  });
+
+  function setRailwaySystem(rs) {
+    railwayRef = rs;
+    simulator.setRailwaySystem(rs);
+  }
+
+  function setBeachSystem(bs) {
+    beachRef = bs;
+    bs?.setDestroyCallback?.((item, pt) => {
+      if (item.kind === 'npc') {
+        propsDamage.npcKilled = (propsDamage.npcKilled || 0) + 1;
+        police.addHeat(1.0);
+        showToast('BEACH NPC DOWN +★', '#ff5a1a', 1400);
+      } else if (item.kind === 'boat') {
+        missions.addCash(750);
+        police.addHeat(1.2);
+        destruction.detonate(new THREE.Vector3(pt.x, pt.y + 1.0, pt.z), new THREE.Vector3(0, 1, 0), { blastRadius: 10, damage: 180, color: 0xff6a1a, heat: 0.4, hapticMs: 120, shake: 0.55 }, null);
+        showToast(`${item.name} DESTROYED +$750`, '#ff6a1a', 1800);
+      } else if (item.kind === 'seagull') {
+        propsDamage.propsDestroyed = (propsDamage.propsDestroyed || 0) + 1;
+        showToast('SEAGULL DOWN!', '#e2e8f0', 1100);
+      } else if (item.kind === 'palm') {
+        propsDamage.propsDestroyed = (propsDamage.propsDestroyed || 0) + 1;
+        showToast('PALM TREE TOPPLED!', '#4ade80', 1200);
+      } else {
+        propsDamage.propsDestroyed = (propsDamage.propsDestroyed || 0) + 1;
+        showToast(`${item.name} SMASHED!`, '#fde047', 1100);
+      }
+      cameraSystem.addShake(item.kind === 'boat' ? 0.55 : 0.22);
+      triggerHaptic(item.kind === 'boat' ? 120 : 40, 200);
+    });
+  }
+
+  simBtn.addEventListener('click', () => {
+    if (simulator.active) simulator.stop(false);
+    else simulator.start();
+    simBtn.classList.toggle('active', simulator.active);
+    simBtn.textContent = simulator.active ? '⏹ SIM' : '🎬 SIM';
+  });
+  stopSimBtn.addEventListener('click', () => {
+    simulator.stop(false);
+    simBtn.classList.remove('active');
+    simBtn.textContent = '🎬 SIM';
+  });
+
+  function disembarkToStation(dest) {
+    boardingActive = false;
+    const active = controllerManager.getActiveEntity();
+    active.position.set(dest.spawnX, dest.platformY, dest.spawnZ);
+    active.heading = dest.spawnYaw;
+    active.speed = 0;
+    active.verticalVel = 0;
+    active._onRoof = true;
+    if (active.mesh) {
+      active.mesh.visible = true;
+      active.mesh.position.copy(active.position);
+      active.mesh.rotation.y = active.heading;
+    }
+    if (active.rig?.reset) active.rig.reset(dest.spawnX, dest.spawnZ, dest.spawnYaw, () => dest.platformY, controllerManager);
+    cameraSystem.resetForTeleport();
+    showToast(`ARRIVED: ${dest.name.toUpperCase()} STATION`, '#38bdf8', 2400);
+    triggerHaptic(90, 180);
+  }
+
+  boardTrainBtn.addEventListener('click', () => {
+    if (!railwayRef) return;
+    if (controllerManager.activeMode === 'car' || controllerManager.activeMode === 'cyclist') onSelectMode?.('person');
+    const active = controllerManager.getActiveEntity();
+    if (!railwayRef.boardTrain(active.position, { onArrive: disembarkToStation })) return;
+    boardingActive = true;
+    boardTrainBtn.hidden = true;
+    if (active.mesh) active.mesh.visible = false;
+    showToast('BOARDED! TOP-SIDE VIEW · 10s', '#38bdf8', 2000);
+    triggerHaptic(100, 180);
+  });
+  skipRideBtn.addEventListener('click', () => railwayRef?.skipRide());
+  const modeSwitchEl = document.getElementById('mode-switch');
+  let modeBarTimer = null;
+  let nearbyVehicleTarget = null;
+
+  function showModeBar(ms = 5000) {
+    if (!modeSwitchEl) return;
+    modeSwitchEl.classList.add('show-mode-bar');
+    clearTimeout(modeBarTimer);
+    modeBarTimer = setTimeout(() => modeSwitchEl.classList.remove('show-mode-bar'), ms);
+  }
+
+  function findNearestStealableVehicle() {
+    if (controllerManager.activeMode !== 'person') return null;
+    const p = controllerManager.entities.person.position;
+    let best = null;
+    let bestD = 7.0;
+
+    // 1. Check player's own parked vehicles
+    for (const key of ['car', 'cyclist', 'helicopter', 'ironman', 'boat']) {
+      const ent = controllerManager.entities[key];
+      if (!ent || !ent.mesh) continue;
+      if ((key === 'ironman' || key === 'boat') && !ent.mesh.visible && controllerManager.activeVehicleId !== key) continue;
+      const d = Math.hypot(ent.position.x - p.x, ent.position.z - p.z);
+      if (d < (key === 'boat' ? 10.0 : bestD) && Math.abs(ent.position.y - p.y) < 4.5) {
+        bestD = d;
+        best = { type: 'parked', mode: key, dist: d, label: key === 'ironman' ? 'SUIT' : key === 'boat' ? 'BOARD' : 'ENTER' };
+      }
+    }
+
+    // 2. Check live AI street traffic cars & buses
+    const checkTraffic = (list, isBus) => {
+      if (!list) return;
+      for (let i = 0; i < list.length; i++) {
+        const v = list[i];
+        if (!v || !v.edge) continue;
+        const d = Math.hypot(v.x - p.x, v.z - p.z);
+        if (d < bestD) {
+          bestD = d;
+          best = { type: 'traffic', vehicle: v, isBus, dist: d, label: 'STEAL' };
+        }
+      }
+    };
+    checkTraffic(trafficSystem?.cars, false);
+    checkTraffic(trafficSystem?.buses, true);
+    return best;
+  }
+  const garageModal = hud.querySelector('#gta-garage-modal');
+  const weaponsModal = hud.querySelector('#gta-weapons-modal');
+
+  function updateWeaponUI() {
+    const w = WEAPONS[activeWeaponIdx];
+    fireBtn.querySelector('.w-ico').textContent = w.icon;
+    weaponCycleBtn.querySelector('.w-ico').textContent = w.icon;
+    hud.querySelector('#w-cycle-lbl').textContent = w.short;
+    hud.querySelectorAll('[data-weapon-idx]').forEach((el) => {
+      el.classList.toggle('selected', Number(el.dataset.weaponIdx) === activeWeaponIdx);
+    });
+  }
+
+  function updateFlightUI() {
+    const mode = controllerManager.activeMode;
+    const isIron = mode === 'ironman';
+    const isHeli = mode === 'helicopter';
+    flyToggleBtn.hidden = !isIron;
+    boostBtn.hidden = !isIron;
+    flyDownBtn.hidden = !(isIron || isHeli);
+    jumpUpBtn.hidden = !(isIron || isHeli || mode === 'person');
+    exitBtn.hidden = mode === 'person';
+    if (isIron) {
+      flyToggleBtn.classList.toggle('active', !!controllerManager.entities.ironman?.flying);
+      flyToggleBtn.textContent = controllerManager.entities.ironman?.flying ? 'LAND' : 'FLY';
+    }
+  }
+
+  // Garage drop-and-walk-to-enter animation state (vehicle drops near player; player walks 2-3 steps to enter!)
+  let pendingPickup = null;
+
+  function startGarageDropPickup(def) {
+    garageModal.classList.add('hidden');
+    if (def.id === 'ironman') {
+      controllerManager.applyGarageVehicle(def, activeSuitStyle);
+      propsDamage.repairCar();
+      onSelectMode?.(controllerManager.activeMode);
+      showModeBar(5000);
+      updateFlightUI();
+      renderGarage();
+      showToast('IRON MAN SUIT ENGAGED! TAP FLY', '#5be8ff', 2000);
+      triggerHaptic(55, 210);
+      return;
+    }
+    if (def.mode === 'boat') {
+      controllerManager.applyGarageVehicle(def, activeSuitStyle);
+      onSelectMode?.('boat');
+      showModeBar(5000);
+      updateFlightUI();
+      renderGarage();
+      showToast(`${def.name.toUpperCase()} LAUNCHED IN EAST RIVER!`, '#38bdf8', 2200);
+      triggerHaptic(55, 200);
+      return;
+    }
+
+    // Step player out onto ground right where they are
+    const prev = controllerManager.getActiveEntity();
+    const px = prev.position.x, pz = prev.position.z, h = prev.heading;
+    const groundY = controllerManager.getGroundHeight(px, pz, 'person');
+    const p = controllerManager.entities.person;
+    if (controllerManager.activeMode !== 'person') {
+      onSelectMode?.('person');
+      p.position.set(px, groundY, pz);
+      p.heading = h;
+      p.speed = 0;
+      p._onRoof = false;
+      p.mesh.position.copy(p.position);
+      p.mesh.rotation.y = h;
+      p.rig?.reset?.(px, pz, h, () => groundY, controllerManager);
+    }
+
+    // Drop vehicle ~3.6m ahead of the player so they visibly walk 2-3 steps to enter it!
+    const sinH = Math.sin(h), cosH = Math.cos(h);
+    const vx = px + sinH * 3.6;
+    const vz = pz + cosH * 3.6;
+    const vGroundY = controllerManager.getGroundHeight(vx, vz, def.mode === 'helicopter' ? 'person' : def.mode);
+
+    const ent = controllerManager.entities[def.mode];
+    if (!ent) return;
+    controllerManager.activeVehicleId = def.id;
+    ent.label = def.name;
+    if (def.mode === 'car') {
+      ent.setCustomModel?.(def.model || null);
+      propsDamage.repairCar();
+    } else if (def.mode === 'cyclist') {
+      ent.setCustomModel?.(def.model || null);
+    }
+    ent.speed = 0;
+    ent.heading = h + Math.PI * 0.5;
+    ent.position.set(vx, vGroundY + 4.8, vz);
+    if (ent.mesh) {
+      ent.mesh.visible = true;
+      ent.mesh.position.copy(ent.position);
+      ent.mesh.rotation.y = ent.heading;
+    }
+    if (def.mode === 'cyclist' && ent.riderCrowd) {
+      ent.riderCrowd.meshes.forEach((m) => { m.visible = false; });
+      if (ent.helmet) ent.helmet.visible = false;
+    }
+
+    pendingPickup = {
+      def, ent, vx, vz, vGroundY, vy: vGroundY + 4.8, vVel: 0,
+      landed: false, bounced: false, walkStartTimer: 0.35, elapsed: 0
+    };
+    renderGarage();
+    showToast(`DROPPING ${def.name.toUpperCase()}...`, '#fde047', 1600);
+    triggerHaptic(40, 160);
+  }
+
+  // Build Garage cards
+  const garageGrid = hud.querySelector('#gta-garage-grid');
+  function renderGarage() {
+    garageGrid.innerHTML = GARAGE_VEHICLES.map((v) => `
+      <button class="gta-card ${v.id === 'ironman' ? 'ironman-card' : ''} ${controllerManager.activeVehicleId === v.id ? 'selected' : ''}" data-veh-id="${v.id}" type="button">
+        <span class="c-ico">${v.icon}</span>
+        <span class="c-name">${v.name}</span>
+        <span class="c-sub">${v.type} · ${Math.round(v.speed * 2.237)} mph</span>
+        <span class="c-badge">${v.badge}</span>
+      </button>
+    `).join('');
+    garageGrid.querySelectorAll('[data-veh-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const def = GARAGE_VEHICLES.find((x) => x.id === btn.dataset.vehId);
+        if (!def) return;
+        startGarageDropPickup(def);
+      });
+    });
+
+    const styleRow = hud.querySelector('#gta-suit-styles');
+    styleRow.innerHTML = `<span style="font-size:11px;color:#94a3b8;align-self:center;font-weight:700;">SUIT FINISH:</span>` +
+      SUIT_STYLES.map((s) => `
+        <button class="gta-style-btn ${activeSuitStyle === s.id ? 'active' : ''}" data-suit-style="${s.id}" type="button">${s.name}</button>
+      `).join('');
+    styleRow.querySelectorAll('[data-suit-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeSuitStyle = btn.dataset.suitStyle;
+        if (controllerManager.entities.ironman) {
+          controllerManager.entities.ironman.suit.setStyle(activeSuitStyle);
+        }
+        renderGarage();
+      });
+    });
+  }
+
+  // Build Weapons Bag cards
+  const weaponsGrid = hud.querySelector('#gta-weapons-grid');
+  function renderWeapons() {
+    weaponsGrid.innerHTML = WEAPONS.map((w, idx) => `
+      <button class="gta-card ${idx === activeWeaponIdx ? 'selected' : ''}" data-weapon-idx="${idx}" type="button">
+        <span class="c-ico">${w.icon}</span>
+        <span class="c-name">${w.name}</span>
+        <span class="c-sub">${w.desc}</span>
+        <span class="c-badge">DMG ${w.damage} · R ${Math.round(w.blastRadius)}m</span>
+      </button>
+    `).join('');
+    weaponsGrid.querySelectorAll('[data-weapon-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeWeaponIdx = Number(btn.dataset.weaponIdx);
+        updateWeaponUI();
+        weaponsModal.classList.add('hidden');
+        showToast(`${WEAPONS[activeWeaponIdx].name.toUpperCase()} EQUIPPED`, '#7dd3fc', 1400);
+      });
+    });
+  }
+
+  // Wire Buttons
+  hud.querySelector('#btn-open-map-gta').addEventListener('click', () => onOpenMap?.());
+  hud.querySelector('#btn-open-garage').addEventListener('click', () => { renderGarage(); garageModal.classList.remove('hidden'); });
+  hud.querySelector('#btn-close-garage').addEventListener('click', () => garageModal.classList.add('hidden'));
+  hud.querySelector('#btn-open-weapons').addEventListener('click', () => { renderWeapons(); weaponsModal.classList.remove('hidden'); });
+  hud.querySelector('#btn-close-weapons').addEventListener('click', () => weaponsModal.classList.add('hidden'));
+  hud.querySelector('#btn-reset-city').addEventListener('click', () => {
+    destruction.resetCity();
+    propsDamage.repairCar();
+    beachRef?.resetAll?.();
+    police.clearWanted(false);
+    showToast('CITY REBUILT & CAR REPAIRED!', '#4ade80', 1800);
+  });
+  hud.querySelector('#btn-gfx-cycle').addEventListener('click', () => {
+    const ids = Object.keys(PRESETS);
+    const next = ids[(ids.indexOf(GFX.id) + 1) % ids.length];
+    showToast(`GRAPHICS: ${next.toUpperCase()}`, '#38bdf8', 1200);
+    setTimeout(() => setGraphicsPreset(next), 300);
+  });
+
+  weaponCycleBtn.addEventListener('click', () => {
+    renderWeapons();
+    weaponsModal.classList.remove('hidden');
+  });
+
+  // Fire button (hold for continuous / Unibeam / rapid pulse!)
+  const setFire = (v) => { fireHeld = v; fireBtn.classList.toggle('pressed', v); };
+  fireBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); setFire(true); fireNow(); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave']) {
+    fireBtn.addEventListener(ev, () => setFire(false));
+  }
+
+  // Fly toggle + Boost + Up/Down controls
+  flyToggleBtn.addEventListener('click', () => {
+    const flying = controllerManager.toggleIronManFlight();
+    updateFlightUI();
+    showToast(flying ? 'THRUSTERS IGNITED' : 'LANDING MODE', flying ? '#5be8ff' : '#fde047', 1100);
+    triggerHaptic(35, 160);
+  });
+
+  const bindHold = (btn, onChange) => {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); btn.classList.add('pressed'); onChange(true); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave']) {
+      btn.addEventListener(ev, () => { btn.classList.remove('pressed'); onChange(false); });
+    }
+  };
+  bindHold(boostBtn, (v) => { controllerManager.boosting = v; boostBtn.classList.toggle('active', v); });
+  bindHold(jumpUpBtn, (v) => controllerManager.setTouchInput('up', v ? 1 : 0));
+  bindHold(flyDownBtn, (v) => controllerManager.setTouchInput('down', v ? 1 : 0));
+
+  // Smart EXIT: lands on building rooftop, lawn, or road directly below when flying!
+  exitBtn.addEventListener('click', () => {
+    const res = controllerManager.exitActiveVehicle();
+    onSelectMode?.('person');
+    updateFlightUI();
+    showModeBar(5000);
+    if (res.rooftop) showToast(`LANDED ON ROOFTOP (${Math.round(res.y)}m)`, '#38bdf8', 1800);
+    else if (res.landed) showToast('TOUCHDOWN ON STREET', '#4ade80', 1400);
+    else showToast('EXITED VEHICLE', '#fde047', 1100);
+    triggerHaptic(30, 140);
+  });
+
+  // STEAL / ENTER nearest vehicle when walking
+  stealBtn.addEventListener('click', () => {
+    const target = nearbyVehicleTarget || findNearestStealableVehicle();
+    if (!target) return;
+    if (target.type === 'parked') {
+      controllerManager.setMode(target.mode);
+      onSelectMode?.(target.mode);
+      showToast(`ENTERED ${target.mode.toUpperCase()}`, '#4ade80', 1300);
+    } else if (target.type === 'traffic') {
+      const v = target.vehicle;
+      const vx = v.x, vz = v.z, vyaw = v.yaw || 0;
+      const carColor = v.paint ? new THREE.Color(v.paint[0], v.paint[1], v.paint[2]).getHex() : 0xd91a2a;
+      // Remove stolen AI car from traffic simulation cleanly
+      v.edge = null;
+      v.speed = 0;
+      v.x = 99999;
+      v.z = 99999;
+      // Put player inside their stolen car at exact position & heading!
+      const playerCar = controllerManager.entities.car;
+      playerCar.position.set(vx, controllerManager.getGroundHeight(vx, vz, 'car'), vz);
+      playerCar.heading = vyaw;
+      playerCar.speed = 0;
+      playerCar.vx = playerCar.vz = 0;
+      playerCar.label = target.isBus ? 'Hijacked Bus' : (v.isPolice ? 'Stolen Police Cruiser' : 'Stolen Car');
+      controllerManager.carDriveConfig = {
+        speed: v.isPolice ? 48 : target.isBus ? 28 : 42,
+        reverseSpeed: 11,
+        acceleration: v.isPolice ? 6.5 : 5.4,
+        powerSpeed: 16,
+        rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9.5, wheelbase: 2.76, grip: 10, cornering: 11
+      };
+      playerCar.mesh.traverse((child) => {
+        if (child.isMesh && child.material && child.material.color && child.name && /body|shell|chassis|door|hood/i.test(child.name)) {
+          child.material.color.setHex(carColor);
+        }
+      });
+      propsDamage.repairCar();
+      controllerManager.setMode('car');
+      onSelectMode?.('car');
+      police.addHeat(v.isPolice ? 1.4 : 0.75);
+      showToast(v.isPolice ? 'POLICE CAR STOLEN! +★★' : 'VEHICLE STOLEN! +★', '#ff5a1a', 1900);
+      triggerHaptic(75, 220);
+    }
+    updateFlightUI();
+    showModeBar(5000);
+    stealBtn.hidden = true;
+  });
+
+  // Keyboard shortcuts for desktop testing too (F fire, G garage, Tab weapons, R fly)
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyF') { fireHeld = true; fireNow(); }
+    if (e.code === 'KeyG') { renderGarage(); garageModal.classList.toggle('hidden'); }
+    if (e.code === 'KeyX') { renderWeapons(); weaponsModal.classList.toggle('hidden'); }
+    if (e.code === 'KeyR' && controllerManager.activeMode === 'ironman') {
+      controllerManager.toggleIronManFlight();
+      updateFlightUI();
+    }
+    if (e.code === 'ShiftLeft') controllerManager.boosting = true;
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyF') fireHeld = false;
+    if (e.code === 'ShiftLeft') controllerManager.boosting = false;
+  });
+
+  // Android back button closes modals cleanly before minimizing app
+  window.__onAndroidBack = () => {
+    if (simulator.active) {
+      simulator.stop(false);
+      simBtn.classList.remove('active');
+      simBtn.textContent = '🎬 SIM';
+      return true;
+    }
+    const stModal = document.getElementById('station-confirm-modal');
+    if (stModal && !stModal.classList.contains('hidden')) { stModal.classList.add('hidden'); return true; }
+    if (!garageModal.classList.contains('hidden')) { garageModal.classList.add('hidden'); return true; }
+    if (!weaponsModal.classList.contains('hidden')) { weaponsModal.classList.add('hidden'); return true; }
+    return false;
+  };
+
+  function getMuzzleWorld() {
+    const ent = controllerManager.getActiveEntity();
+    const h = ent.heading || 0;
+    return new THREE.Vector3(
+      ent.position.x + Math.sin(h) * 1.4,
+      ent.position.y + (controllerManager.activeMode === 'car' ? 1.55 : controllerManager.activeMode === 'helicopter' ? 1.1 : 1.35),
+      ent.position.z + Math.cos(h) * 1.4
+    );
+  }
+
+  function fireNow() {
+    if (fireCooldown > 0) return;
+    const w = WEAPONS[activeWeaponIdx];
+    fireCooldown = w.fireRate;
+
+    const ent = controllerManager.getActiveEntity();
+    if (ent.type === 'ironman') ent.firingTimer = 0.25;
+
+    const muzzle = getMuzzleWorld();
+    const { origin, dir } = cameraSystem.getAimRay();
+    const aimHit = destruction.raycast(origin, dir, w.range);
+    const targetPt = aimHit ? aimHit.point : new THREE.Vector3().copy(origin).addScaledVector(dir, w.range);
+    const shootDir = new THREE.Vector3().subVectors(targetPt, muzzle).normalize();
+
+    if (w.instant) {
+      const pellets = w.pellets || 1;
+      for (let i = 0; i < pellets; i++) {
+        const d = shootDir.clone();
+        if (w.spread) {
+          d.x += (Math.random() - 0.5) * w.spread;
+          d.y += (Math.random() - 0.5) * w.spread;
+          d.z += (Math.random() - 0.5) * w.spread;
+          d.normalize();
+        }
+        const hit = destruction.raycast(muzzle, d, w.range);
+        const beachHit = beachRef?.damageRay?.(muzzle, d, hit ? hit.distance || w.range : w.range, w.damage || 100);
+        const end = beachHit ? beachHit.point : (hit ? hit.point : new THREE.Vector3().copy(muzzle).addScaledVector(d, w.range));
+        destruction.spawnBeam(muzzle, end, w.color, w.beam ? 0.42 : w.id === 'shotgun' ? 0.09 : 0.12, w.beam ? 0.16 : 0.10);
+        if (beachHit || hit) {
+          if (hit && !beachHit) destruction.detonate(hit.point, hit.normal, w, hit.building || null);
+          reticleEl.classList.add('hit-flash');
+          setTimeout(() => reticleEl.classList.remove('hit-flash'), 90);
+        }
+      }
+    } else {
+      destruction.spawnProjectile(muzzle, shootDir, w);
+      triggerHaptic(w.hapticMs * 0.4, 150);
+    }
+  }
+
+  updateWeaponUI();
+  updateFlightUI();
+  renderGarage();
+  renderWeapons();
+
+  let uiTimer = 0;
+  function update(dt, elapsed) {
+    fireCooldown = Math.max(0, fireCooldown - dt);
+    if (fireHeld && fireCooldown <= 0) fireNow();
+
+    destruction.update(dt, cameraSystem.camera.position);
+    propsDamage.update(dt, elapsed);
+    if (!simulator.active) police.update(dt, elapsed);
+    simulator.update(dt, elapsed);
+
+    // Animate Garage vehicle drop + player walking 2-3 steps to enter it!
+    if (pendingPickup && !simulator.active) {
+      const pk = pendingPickup;
+      pk.elapsed += dt;
+      // 1. Gravity drop onto the street with subtle bounce & haptic thud
+      if (!pk.landed) {
+        pk.vVel -= 26.0 * dt;
+        pk.vy += pk.vVel * dt;
+        if (pk.vy <= pk.vGroundY) {
+          pk.vy = pk.vGroundY;
+          if (!pk.bounced && Math.abs(pk.vVel) > 4.5) {
+            pk.bounced = true;
+            pk.vVel = -pk.vVel * 0.22;
+            cameraSystem.addShake(0.28);
+            triggerHaptic(90, 220);
+          } else {
+            pk.landed = true;
+            pk.vVel = 0;
+          }
+        }
+        pk.ent.position.y = pk.vy;
+        if (pk.ent.mesh) pk.ent.mesh.position.y = pk.vy;
+      }
+      // 2. Player walks 2-3 natural steps toward the dropped vehicle's door/seat
+      const p = controllerManager.entities.person;
+      if (pk.elapsed >= pk.walkStartTimer) {
+        const dx = pk.vx - p.position.x;
+        const dz = pk.vz - p.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 1.35 && pk.elapsed < 3.0) {
+          const step = Math.min(dist, 3.2 * dt);
+          p.position.x += (dx / dist) * step;
+          p.position.z += (dz / dist) * step;
+          p.position.y = controllerManager.getGroundHeight(p.position.x, p.position.z, 'person');
+          p.heading = Math.atan2(dx, dz);
+          p.speed = 3.2;
+          p.mesh.position.copy(p.position);
+          p.mesh.rotation.y = p.heading;
+        } else if (pk.landed || pk.elapsed >= 2.2) {
+          // Enter the dropped vehicle smoothly!
+          if (pk.def.mode === 'cyclist' && pk.ent.riderCrowd) {
+            pk.ent.riderCrowd.meshes.forEach((m) => { m.visible = true; });
+            if (pk.ent.helmet) pk.ent.helmet.visible = true;
+          }
+          pk.ent.position.y = pk.vGroundY;
+          controllerManager.applyGarageVehicle(pk.def, activeSuitStyle);
+          pk.ent.position.set(pk.vx, pk.def.mode === 'helicopter' ? Math.max(pk.vGroundY + 0.2, pk.vGroundY) : pk.vGroundY, pk.vz);
+          pk.ent.heading = pk.ent.heading || 0;
+          pk.ent.mesh?.position.copy(pk.ent.position);
+          onSelectMode?.(controllerManager.activeMode);
+          showModeBar(5000);
+          updateFlightUI();
+          showToast(`ENTERED ${pk.def.name.toUpperCase()}`, '#4ade80', 1800);
+          triggerHaptic(50, 200);
+          pendingPickup = null;
+        }
+      }
+    }
+
+    const ent = controllerManager.getActiveEntity();
+
+    // Update 60s Simulator HUD
+    const simState = simulator.getState();
+    if (simState) {
+      simHud.classList.remove('hidden');
+      simHudLabel.textContent = simState.label;
+      simHudFill.style.width = `${Math.round(simState.progress * 100)}%`;
+      simHudTime.textContent = `${simState.remaining.toFixed(1)}s left`;
+      simBtn.classList.add('active');
+      simBtn.textContent = '⏹ SIM';
+      reticleEl.style.opacity = '0';
+    } else {
+      simHud.classList.add('hidden');
+      simBtn.classList.remove('active');
+      simBtn.textContent = '🎬 SIM';
+    }
+
+    // Update Elevator side-cam UP/DOWN indicator every frame
+    const elevState = railwayRef?.getElevatorState?.();
+    if (elevState) {
+      elevHud.classList.remove('hidden');
+      elevBtn.hidden = true;
+      elevHudLabel.textContent = elevState.direction === 'up'
+        ? `🛗 Rising to ${elevState.stationName}...`
+        : `🛗 Exiting ${elevState.stationName} to Street...`;
+      elevHudFill.style.width = `${Math.round(elevState.progress * 100)}%`;
+      reticleEl.style.opacity = '0';
+    } else {
+      elevHud.classList.add('hidden');
+      if (elevRiding && ent.mesh) { elevRiding = false; ent.mesh.visible = true; }
+    }
+
+    // Update 10-second slow top-side train ride HUD & fade every frame for buttery smoothness
+    const ride = railwayRef?.getRideState?.();
+    if (ride) {
+      trainRideHud.classList.toggle('hidden', !!simState);
+      stationEtaPill.classList.add('hidden');
+      boardTrainBtn.hidden = true;
+      trainRideLabel.textContent = `🚆 ${ride.fromName} → ${ride.toName}`;
+      trainRideFill.style.width = `${Math.round(ride.progress * 100)}%`;
+      trainRideTime.textContent = `${ride.remaining.toFixed(1)}s`;
+      trainFadeEl.style.opacity = String(ride.fade.toFixed(3));
+      reticleEl.style.opacity = '0';
+    } else {
+      trainRideHud.classList.add('hidden');
+      trainFadeEl.style.opacity = '0';
+      if (!simState && !elevState) reticleEl.style.opacity = '1';
+      if (boardingActive && ent.mesh) { boardingActive = false; ent.mesh.visible = true; }
+    }
+
+    const mInfo = missions.update({
+      activeVehicleId: controllerManager.activeVehicleId,
+      playerY: ent.position.y
+    }, elapsed);
+
+    uiTimer += dt;
+    if (uiTimer >= 0.12) {
+      uiTimer = 0;
+      updateFlightUI();
+      if (!ride && controllerManager.activeMode === 'person') {
+        nearbyVehicleTarget = findNearestStealableVehicle();
+        if (nearbyVehicleTarget) {
+          stealBtn.hidden = false;
+          stealLbl.textContent = nearbyVehicleTarget.label;
+        } else {
+          stealBtn.hidden = true;
+        }
+      } else {
+        nearbyVehicleTarget = null;
+        stealBtn.hidden = true;
+      }
+
+      // Station Elevator UP / DOWN button (at street level OR on elevated station platform!)
+      if (!ride && !simState && !elevState && railwayRef && controllerManager.activeMode !== 'helicopter' && controllerManager.activeMode !== 'ironman') {
+        const elSt = railwayRef.getElevatorStatus(ent.position);
+        if (elSt) {
+          elevTarget = elSt;
+          elevBtn.hidden = false;
+          elevBtn.textContent = elSt.direction === 'up' ? '🛗 UP' : '🛗 DOWN';
+        } else {
+          elevTarget = null;
+          elevBtn.hidden = true;
+        }
+      } else {
+        elevTarget = null;
+        elevBtn.hidden = true;
+      }
+
+      // Station ETA & BOARD TRAIN prompt when standing on a station platform!
+      if (!ride && !simState && railwayRef) {
+        const st = railwayRef.getStationStatus(ent.position);
+        if (st) {
+          stationEtaPill.classList.remove('hidden');
+          if (st.boardable) {
+            stationEtaPill.classList.add('ready');
+            stationEtaPill.textContent = `🚆 ${st.fromStation.name} → ${st.toStation.name} · BOARD NOW!`;
+            boardTrainBtn.hidden = false;
+          } else {
+            stationEtaPill.classList.remove('ready');
+            stationEtaPill.textContent = `🚆 Next train in ${st.etaSec}s · ${st.fromStation.name}`;
+            boardTrainBtn.hidden = true;
+          }
+        } else {
+          stationEtaPill.classList.add('hidden');
+          boardTrainBtn.hidden = true;
+        }
+      }
+      cashEl.textContent = `$${missions.cash.toLocaleString('en-US')}`;
+      statsMiniEl.textContent = `🏚${destruction.collapsedCount} 🚓${police.destroyedCount} 👤${propsDamage.npcKilled} 🌳${propsDamage.propsDestroyed}`;
+      hpFill.style.width = `${Math.max(0, Math.min(100, police.playerHp))}%`;
+      mTitle.textContent = `MISSION ${missions.completedCount + 1}: ${mInfo.mission.title}`;
+      mDesc.textContent = mInfo.mission.desc;
+      mProgFill.style.width = `${Math.round(mInfo.progress * 100)}%`;
+      mProgText.textContent = mInfo.text;
+
+      // Wanted Stars & Distance/Altitude Escape Readout
+      starsEls.forEach((el, idx) => {
+        const active = idx < police.stars;
+        el.classList.toggle('active', active);
+        el.classList.toggle('flashing', active && !police.isEscaping);
+        el.classList.toggle('escaping', active && police.isEscaping);
+      });
+      if (police.stars > 0) {
+        escapeBar.classList.add('show');
+        if (police.isEscaping) {
+          const needTime = 4.8 + (police.stars - 1) * 0.65;
+          const rem = Math.max(0, needTime - police.evadeTimer).toFixed(1);
+          escapeBar.classList.add('safe');
+          escapeBar.textContent = `SAFE! CLEARING IN ${rem}s`;
+        } else {
+          escapeBar.classList.remove('safe');
+          const dH = Number.isFinite(police.nearestDistH) ? Math.round(police.nearestDistH) : 0;
+          const alt = Math.round(ent.position.y);
+          escapeBar.textContent = `ESCAPE: ${dH}/${ESCAPE_DIST_H}m  OR  ↑${alt}/${ESCAPE_DIST_V}m`;
+        }
+      } else {
+        escapeBar.classList.remove('show', 'safe');
+      }
+    }
+  }
+
+  return {
+    update,
+    setRailwaySystem,
+    setBeachSystem,
+    simulator,
+    destruction,
+    propsDamage,
+    police,
+    missions,
+    updateFlightUI,
+    showModeBar,
+    showToast
+  };
+}
