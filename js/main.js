@@ -878,19 +878,26 @@ async function initApp() {
 
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
-    controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
+    const simRunning = gameHub.simulator.active;
+    if (simRunning) {
+      // Step SIM first -> animate visuals (wheels/rotors/suit/walk) -> snap camera SAME frame (zero jitter/lag!)
+      gameHub.simulator.update(dt, elapsed);
+      controllerManager.updateSimVisuals(dt, elapsed);
+    } else {
+      controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
+    }
     cameraSystem.update(dt, elapsed);
     streetDetails.signalClock.value = elapsed;
     trafficSystem.update(
       dt,
       elapsed,
       cameraSystem.currentPos,
-      controllerManager.getActiveEntity(),
-      controllerManager.activeMode,
+      simRunning ? null : controllerManager.getActiveEntity(),
+      simRunning ? 'sim' : controllerManager.activeMode,
       cameraSystem.camera
     );
     if (!GFX.skipHighwayTraffic) {
-      highwayTraffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity(), controllerManager.activeMode);
+      highwayTraffic.update(dt, cameraSystem.camera, simRunning ? null : controllerManager.getActiveEntity(), simRunning ? 'sim' : controllerManager.activeMode);
     }
     if (!document.hidden && now >= nextPlayerSave) {
       savePlayerState();
@@ -903,7 +910,7 @@ async function initApp() {
     if (streetDetails.update && (!perfThrottle || frameIdx % 6 === 0)) streetDetails.update(cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
     colorGrade.update();
-    gameHub.update(dt, elapsed);
+    gameHub.update(dt, elapsed, simRunning);
     railwaySystem.update(dt, controllerManager.getActiveEntity().position);
     beachSystem.update(dt, elapsed, controllerManager.getActiveEntity(), controllerManager.activeMode);
     if (!perfThrottle || frameIdx % 3 === 0) mapSystem.update();

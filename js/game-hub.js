@@ -865,14 +865,14 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   renderWeapons();
 
   let uiTimer = 0;
-  function update(dt, elapsed) {
+  function update(dt, elapsed, skipSimStep = false) {
     fireCooldown = Math.max(0, fireCooldown - dt);
     if (fireHeld && fireCooldown <= 0) fireNow();
 
     destruction.update(dt, cameraSystem.camera.position);
-    propsDamage.update(dt, elapsed);
+    if (!simulator.active) propsDamage.update(dt, elapsed);
     if (!simulator.active) police.update(dt, elapsed);
-    simulator.update(dt, elapsed);
+    if (!skipSimStep) simulator.update(dt, elapsed);
 
     // Animate Garage vehicle drop + player walking 2-3 steps to enter it!
     if (pendingPickup && !simulator.active) {

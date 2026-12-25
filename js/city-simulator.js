@@ -9,14 +9,13 @@ import { GARAGE_VEHICLES } from './garage-system.js';
 export const SIM_DURATION = 60.0;
 
 const CHAPTERS = [
-  { start: 0, end: 10, label: '🚶 Walking · 5th Ave' },
-  { start: 10, end: 17, label: '🏎️ Apex V12 · Right Turn on E 39th' },
-  { start: 17, end: 24, label: '🚗 Street Sedan · Left Turn on Madison' },
-  { start: 24, end: 33, label: '🏍️ Super Moto · Left Turn on E 40th' },
-  { start: 33, end: 37, label: '🤖 Iron Man Mk 85 · Sky Flight' },
-  { start: 37, end: 41, label: '🦾 Iron Man Stealth · Boost Run' },
-  { start: 41, end: 48, label: '🚁 Tactical Chopper · Beach Island' },
-  { start: 48, end: 50, label: '🏝️ Tactical Chopper · Far Island' },
+  { start: 0, end: 9, label: '🚶 Walking · 5th Ave' },
+  { start: 9, end: 16, label: '🏎️ Apex V12 · Right Turn on E 39th' },
+  { start: 16, end: 23, label: '🚗 Street Sedan · Left Turn on Madison' },
+  { start: 23, end: 31, label: '🏍️ Super Moto · Left Turn on E 40th' },
+  { start: 31, end: 35.5, label: '🤖 Iron Man Mk 85 · Sky Flight' },
+  { start: 35.5, end: 40, label: '🦾 Iron Man Stealth · Boost Run' },
+  { start: 40, end: 50, label: '🚁 Tactical Chopper · Beach → Far Island' },
   { start: 50, end: 57, label: '🚆 Bullet Train · Flatiron → Grand 38th' },
   { start: 57, end: 60, label: '🛗 Elevator Down · Grand 38th St' }
 ];
@@ -51,7 +50,7 @@ function buildRoundedPath(points, radius = 8) {
     total += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].z - samples[i - 1].z);
     cum.push(total);
   }
-  return (u) => {
+  const samplePos = (u) => {
     const s = Math.max(0, Math.min(1, u)) * total;
     let lo = 0, hi = cum.length - 1;
     while (lo < hi) {
@@ -63,10 +62,19 @@ function buildRoundedPath(points, radius = 8) {
     const i1 = i0 + 1;
     const segLen = (cum[i1] - cum[i0]) || 1;
     const t = Math.max(0, Math.min(1, (s - cum[i0]) / segLen));
-    const x = samples[i0].x + (samples[i1].x - samples[i0].x) * t;
-    const z = samples[i0].z + (samples[i1].z - samples[i0].z) * t;
-    const heading = Math.atan2(samples[i1].x - samples[i0].x, samples[i1].z - samples[i0].z);
-    return { x, z, heading };
+    return {
+      x: samples[i0].x + (samples[i1].x - samples[i0].x) * t,
+      z: samples[i0].z + (samples[i1].z - samples[i0].z) * t
+    };
+  };
+  return (u) => {
+    const p = samplePos(u);
+    // Wide central-difference tangent eliminates discrete segment heading snaps (buttery-smooth corners!)
+    const du = 0.02;
+    const p0 = samplePos(Math.max(0, u - du));
+    const p1 = samplePos(Math.min(1, u + du));
+    const heading = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+    return { x: p.x, z: p.z, heading };
   };
 }
 
@@ -78,6 +86,17 @@ const ROUTE_CAR1 = buildRoundedPath([
 const ROUTE_CAR2 = buildRoundedPath([
   { x: 100, z: 241.7 }, { x: 154.8, z: 241.7 }, { x: 154.8, z: 185 }
 ], 8);
+// Smooth slow 10-second helicopter tour sweeping gracefully across:
+// Beach Island (pier, lounge chairs, umbrellas, palms) -> turquoise channel & guide buoys -> Far Island!
+const HELI_BEACH_PATH = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(1902, 20, 1428), // west of Beach Island pier
+  new THREE.Vector3(1945, 18, 1378), // sweep right over Beach chairs, umbrellas & palms
+  new THREE.Vector3(2015, 19, 1372), // east shore looking across the turquoise channel
+  new THREE.Vector3(2095, 22, 1384), // slowly over floating guide buoys & boats
+  new THREE.Vector3(2175, 20, 1418), // approach Far Island sandy shore
+  new THREE.Vector3(2225, 21, 1382), // gently curve around Far Island palms & lush hill
+  new THREE.Vector3(2192, 23, 1368)  // scenic overview looking back across both islands!
+]);
 const ROUTE_MOTO = buildRoundedPath([
   { x: 154.8, z: 222 }, { x: 154.8, z: 163.0 }, { x: 40, z: 163.0 }
 ], 8);
@@ -97,6 +116,9 @@ export class CitySimulator {
     this.elevStarted = false;
     this._camPos = new THREE.Vector3();
     this._camLook = new THREE.Vector3();
+    this._targetCamPos = new THREE.Vector3();
+    this._targetCamLook = new THREE.Vector3();
+    this._camSnapNext = true;
     this._hasCam = false;
   }
 
@@ -108,17 +130,16 @@ export class CitySimulator {
     return GARAGE_VEHICLES.find((v) => v.id === id) || GARAGE_VEHICLES[0];
   }
 
-  _setTopSideCam(x, y, z, heading, sideDist, height, lookYOffset = 1.0, swayPhase = 0, swayAmp = 0.25, leadDist = 1.4, streetSafe = false) {
+  _setTopSideCam(x, y, z, heading, sideDist, height, lookYOffset = 1.0, swayPhase = 0, swayAmp = 0.25, leadDist = 1.4, streetSafe = false, dt = 0.016) {
     const effYaw = heading + Math.sin(swayPhase) * swayAmp;
     const fx = Math.sin(effYaw), fz = Math.cos(effYaw);
     const lfx = Math.sin(heading), lfz = Math.cos(heading);
-    const breathe = 1 + Math.sin(swayPhase * 1.25) * 0.08;
+    const breathe = 1 + Math.sin(swayPhase * 1.15) * 0.05;
     const sd = sideDist * breathe;
-    const h = height * (1 + Math.cos(swayPhase * 0.9) * 0.07);
-    this._camLook.set(x + lfx * leadDist, y + lookYOffset, z + lfz * leadDist);
+    const h = height * (1 + Math.cos(swayPhase * 0.85) * 0.05);
+    this._targetCamLook.set(x + lfx * leadDist, y + lookYOffset, z + lfz * leadDist);
     let cx = x - fz * sd;
     let cz = z + fx * sd;
-    // On open Midtown intersections/streets, keep close-up camera slightly closer when near tight side curbs
     if (streetSafe) {
       const dx = cx - x, dz = cz - z;
       const d = Math.hypot(dx, dz) || 1;
@@ -128,7 +149,16 @@ export class CitySimulator {
         cz = z + (dz / d) * cap;
       }
     }
-    this._camPos.set(cx, y + h, cz);
+    this._targetCamPos.set(cx, y + h, cz);
+    if (this._camSnapNext || !this._hasCam) {
+      this._camPos.copy(this._targetCamPos);
+      this._camLook.copy(this._targetCamLook);
+      this._camSnapNext = false;
+    } else {
+      const k = 1 - Math.exp(-dt * 5.2);
+      this._camPos.lerp(this._targetCamPos, k);
+      this._camLook.lerp(this._targetCamLook, k);
+    }
     this._hasCam = true;
   }
 
@@ -189,6 +219,7 @@ export class CitySimulator {
   _enterChapter(idx) {
     if (idx === this.lastChapter) return;
     this.lastChapter = idx;
+    this._camSnapNext = true;
     const cm = this.cm;
 
     if (idx === 0) {
@@ -219,9 +250,6 @@ export class CitySimulator {
       cm.applyGarageVehicle(this._veh('heli'));
       this.onSelectMode?.('helicopter');
     } else if (idx === 7) {
-      // Continue flying the chopper smoothly out toward Far Island!
-      this.onSelectMode?.('helicopter');
-    } else if (idx === 8) {
       this.onSelectMode?.('person');
       const p = cm.entities.person;
       if (p?.mesh) p.mesh.visible = false;
@@ -232,7 +260,7 @@ export class CitySimulator {
         duration: 7.0,
         onArrive: () => {}
       });
-    } else if (idx === 9) {
+    } else if (idx === 8) {
       // Ensure train finishes cleanly before descending Grand 38th St station elevator to the open road!
       if (this.railway?.getRideState?.()) this.railway.skipRide();
       this.trainStarted = false;
@@ -263,90 +291,90 @@ export class CitySimulator {
     const cm = this.cm;
 
     if (cIdx === 0) {
-      // 0–10s: Close-up walk weaving left <-> right down 5th Ave toward E 39th St
-      const u = t / 10;
-      const z = 310 - u * 52;
-      const x = Math.sin(t * 1.15) * 2.4;
-      const h = Math.atan2(Math.cos(t * 1.15) * 2.4 * 1.15, -5.2);
+      // 0–9s: Close-up walk weaving left <-> right down 5th Ave toward E 39th St
+      const u = t / 9;
+      const z = 310 - u * 48;
+      const x = Math.sin(t * 0.95) * 2.2;
+      const h = Math.atan2(Math.cos(t * 0.95) * 2.2 * 0.95, -5.3);
       const gy = cm.getGroundHeight(x, z, 'person');
-      this._driveEntity(cm.entities.person, x, gy, z, h, 5.5);
-      this._setTopSideCam(x, gy, z, h, 5.4, 3.3, 0.92, t * 0.65, 0.34, 1.0, true);
+      this._driveEntity(cm.entities.person, x, gy, z, h, 5.2);
+      this._setTopSideCam(x, gy, z, h, 5.6, 3.2, 0.92, t * 0.45, 0.22, 1.0, true, dt);
     } else if (cIdx === 1) {
-      // 10–17s: Apex V12 (sports-car.glb) taking smooth RIGHT turn 5th Ave -> E 39th St!
-      const u = (t - 10) / 7;
+      // 9–16s: Apex V12 (sports-car.glb) smooth RIGHT turn 5th Ave -> E 39th St with spinning wheels!
+      const u = (t - 9) / 7;
       const pt = ROUTE_CAR1(u);
       const gy = cm.getGroundHeight(pt.x, pt.z, 'car');
-      this._driveEntity(cm.entities.car, pt.x, gy, pt.z, pt.heading, 22);
-      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.6, 3.8, 0.85, t * 0.85, 0.32, 1.8, false);
+      this._driveEntity(cm.entities.car, pt.x, gy, pt.z, pt.heading, 21);
+      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.6, 3.8, 0.85, t * 0.55, 0.18, 1.8, false, dt);
     } else if (cIdx === 2) {
-      // 17–24s: Street Sedan (sedan-car.glb) taking smooth LEFT turn E 39th St -> Madison Ave!
-      const u = (t - 17) / 7;
+      // 16–23s: Street Sedan (sedan-car.glb) smooth LEFT turn E 39th St -> Madison Ave with spinning wheels!
+      const u = (t - 16) / 7;
       const pt = ROUTE_CAR2(u);
       const gy = cm.getGroundHeight(pt.x, pt.z, 'car');
       this._driveEntity(cm.entities.car, pt.x, gy, pt.z, pt.heading, 18);
-      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.8, 4.0, 0.95, t * 0.8, 0.32, 1.8, false);
+      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.8, 4.0, 0.95, t * 0.55, 0.18, 1.8, false, dt);
     } else if (cIdx === 3) {
-      // 24–33s: Super Moto (motorcycle.glb) taking smooth LEFT turn Madison Ave -> E 40th St!
-      const u = (t - 24) / 9;
+      // 23–31s: Super Moto (motorcycle.glb) smooth LEFT turn Madison Ave -> E 40th St!
+      const u = (t - 23) / 8;
       const pt = ROUTE_MOTO(u);
       const gy = cm.getGroundHeight(pt.x, pt.z, 'cyclist');
       const b = cm.entities.cyclist;
       this._driveEntity(b, pt.x, gy, pt.z, pt.heading, 19);
-      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 5.4, 2.7, 0.85, t * 0.72, 0.34, 1.2, false);
+      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 5.6, 2.8, 0.85, t * 0.5, 0.2, 1.2, false, dt);
     } else if (cIdx === 4) {
-      // 33–37s: Iron Man Mk 85 soaring & weaving in wide-open Central Park sky
-      const u = (t - 33) / 4;
-      const z = -1960 + u * 160;
-      const x = -185 + Math.sin(t * 1.15) * 18;
-      const h = Math.atan2(Math.cos(t * 1.15) * 18 * 1.15, 40);
-      const y = 78 + u * 16;
+      // 31–35.5s: AEGIS Iron Man Mk 85 soaring & weaving in wide-open Central Park sky
+      const u = (t - 31) / 4.5;
+      const z = -1960 + u * 165;
+      const x = -185 + Math.sin(t * 0.9) * 16;
+      const h = Math.atan2(Math.cos(t * 0.9) * 16 * 0.9, 36.6);
+      const y = 78 + u * 15;
       const im = cm.entities.ironman;
       im.flying = true;
       this._driveEntity(im, x, y, z, h, 38);
-      this._setTopSideCam(x, y, z, h, 10.2, 6.0, 0.9, t * 0.75, 0.3, 1.5, false);
+      this._setTopSideCam(x, y, z, h, 9.6, 5.4, 0.9, t * 0.55, 0.2, 1.5, false, dt);
     } else if (cIdx === 5) {
-      // 37–41s: Iron Man Stealth boosting & weaving across open Central Park
-      const u = (t - 37) / 4;
-      const z = -1800 - u * 160;
-      const x = -220 + Math.sin(t * 1.25) * 20;
-      const h = Math.atan2(Math.cos(t * 1.25) * 20 * 1.25, -40);
-      const y = 94 + Math.sin(u * Math.PI) * 10;
+      // 35.5–40s: AEGIS Iron Man Stealth boosting & weaving across open Central Park
+      const u = (t - 35.5) / 4.5;
+      const z = -1800 - u * 165;
+      const x = -220 + Math.sin(t * 1.0) * 18;
+      const h = Math.atan2(Math.cos(t * 1.0) * 18 * 1.0, -36.6);
+      const y = 93 + Math.sin(u * Math.PI) * 9;
       const im = cm.entities.ironman;
       im.flying = true;
-      this._driveEntity(im, x, y, z, h, 52);
-      this._setTopSideCam(x, y, z, h, 11.0, 6.6, 0.9, t * 0.8, 0.3, 1.6, false);
+      this._driveEntity(im, x, y, z, h, 50);
+      this._setTopSideCam(x, y, z, h, 10.2, 5.8, 0.9, t * 0.55, 0.2, 1.6, false, dt);
     } else if (cIdx === 6) {
-      // 41–48s: Tactical Chopper hovering & circling right above sunny East River Beach Island!
-      // Negative sideDist puts the camera on the outer side looking IN across the chopper onto the sand, palms, chairs & NPCs.
-      const u = (t - 41) / 7;
-      const ang = u * Math.PI * 0.95 - 0.5;
-      const r = 28;
-      const x = 1960 + Math.cos(ang) * r;
-      const z = 1400 + Math.sin(ang) * r;
-      const y = 19 + Math.sin(u * Math.PI * 2) * 2.5;
-      const h = Math.atan2(-Math.sin(ang), Math.cos(ang));
-      this._driveEntity(cm.entities.helicopter, x, y, z, h, 18);
-      this._setTopSideCam(x, y, z, h, -25, 13, -1.5, t * 0.55, 0.24, 2.0, false);
+      // 40–50s (FULL 10 SECONDS!): Slow silky-smooth helicopter sweep covering ALL of Beach Island -> Channel -> Far Island!
+      const u = Math.max(0, Math.min(1, (t - 40) / 10.0));
+      const pt = HELI_BEACH_PATH.getPoint(u);
+      const tan = HELI_BEACH_PATH.getTangent(u);
+      const h = Math.atan2(tan.x, tan.z);
+      this._driveEntity(cm.entities.helicopter, pt.x, pt.y, pt.z, h, 28);
+      // Camera gracefully tracks from the sunny side looking inward across the chopper onto Beach, Buoys & Far Island!
+      const lookTargetX = u < 0.45 ? 1965 : u < 0.65 ? 2095 : 2210;
+      const lookTargetZ = 1400;
+      const sideX = pt.x - Math.sin(h) * 12 - Math.cos(h) * 20;
+      const sideZ = pt.z - Math.cos(h) * 12 + Math.sin(h) * 20;
+      this._targetCamPos.set(sideX, pt.y + 11.5, sideZ);
+      this._targetCamLook.set(
+        pt.x * 0.55 + lookTargetX * 0.45,
+        Math.max(1.5, pt.y * 0.45 + 0.5),
+        pt.z * 0.55 + lookTargetZ * 0.45
+      );
+      if (this._camSnapNext || !this._hasCam) {
+        this._camPos.copy(this._targetCamPos);
+        this._camLook.copy(this._targetCamLook);
+        this._camSnapNext = false;
+      } else {
+        const k = 1 - Math.exp(-dt * 4.2);
+        this._camPos.lerp(this._targetCamPos, k);
+        this._camLook.lerp(this._targetCamLook, k);
+      }
+      this._hasCam = true;
     } else if (cIdx === 7) {
-      // 48–50s (2s): Tactical Chopper swooping over Far Island across the turquoise channel!
-      const u = (t - 48) / 2;
-      const ease = Math.min(1, u * 2.2);
-      const ang = u * Math.PI * 0.6 - 0.9;
-      const r = 26;
-      const tx = 2210 + Math.cos(ang) * r;
-      const tz = 1400 + Math.sin(ang) * r;
-      const sx = 1960 + Math.cos(0.95 * Math.PI - 0.5) * 28;
-      const sz = 1400 + Math.sin(0.95 * Math.PI - 0.5) * 28;
-      const x = sx + (tx - sx) * ease;
-      const z = sz + (tz - sz) * ease;
-      const y = 21 + Math.sin(u * Math.PI) * 3.0;
-      const h = Math.atan2(2210 - x, 1400 - z) * (1 - ease) + Math.atan2(-Math.sin(ang), Math.cos(ang)) * ease;
-      this._driveEntity(cm.entities.helicopter, x, y, z, h, 28);
-      this._setTopSideCam(x, y, z, h, -24, 12, -1.6, t * 0.65, 0.2, 2.5, false);
-    } else if (cIdx === 8) {
       // 50–57s (7s): Elevated Bullet Train left->right ride
       this._hasCam = false;
-    } else if (cIdx === 9) {
+    } else if (cIdx === 8) {
       // 57–60s (3s): Grand 38th St Elevator Down side-camera animation ending on open road!
       this._hasCam = false;
     }

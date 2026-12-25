@@ -636,6 +636,7 @@ class ThirdPersonControllerManager {
     }
 
     const customCarSlots = new Map();
+    const customCarWheels = new Map();
     const gltfLoader = new GLTFLoader();
     const baseCarChildren = [...chassisPivot.children];
     let pendingCarModel = null;
@@ -644,14 +645,45 @@ class ThirdPersonControllerManager {
       pendingCarModel = key || null;
       const showBase = !key || !customCarSlots.has(key);
       for (const ch of baseCarChildren) ch.visible = showBase;
+      for (const w of wheels) w.steerPivot.visible = showBase;
       for (const [k, grp] of customCarSlots.entries()) grp.visible = (k === key);
+    };
+    const attachWheelPivots = (grp) => {
+      const pivots = [];
+      const wheelMeshes = [];
+      grp.updateMatrixWorld(true);
+      grp.traverse((obj) => {
+        if (obj.isMesh && /wheel/i.test(obj.name || '')) wheelMeshes.push(obj);
+      });
+      const box = new THREE.Box3();
+      const centerW = new THREE.Vector3();
+      for (const wm of wheelMeshes) {
+        if (!wm.parent) continue;
+        box.setFromObject(wm);
+        if (box.isEmpty()) continue;
+        box.getCenter(centerW);
+        const radius = Math.max(0.24, Math.min(0.48, (box.max.y - box.min.y) * 0.5));
+        const parent = wm.parent;
+        const centerLocal = parent.worldToLocal(centerW.clone());
+        const pivot = new THREE.Group();
+        pivot.position.copy(centerLocal);
+        parent.add(pivot);
+        wm.position.sub(centerLocal);
+        pivot.add(wm);
+        const isFront = /front|_fl|_fr/i.test(wm.name || '');
+        pivots.push({ pivot, radius, isFront });
+      }
+      return pivots;
     };
     const loadCarSlot = (key, url, len) => {
       loadNormalizedGLB(gltfLoader, url, len, 0).then((grp) => {
         grp.visible = (pendingCarModel === key);
         grp.name = `CustomCar_${key}`;
         chassisPivot.add(grp);
+        const wPivots = attachWheelPivots(grp);
         customCarSlots.set(key, grp);
+        customCarWheels.set(key, wPivots);
+        console.info(`[car-glb] ${key} ready (${wPivots.length} rotating wheel pivots)`);
         if (pendingCarModel === key) applyCustomCar(key);
       }).catch((err) => console.warn(`[car-glb] ${key} load failed:`, err));
     };
@@ -666,6 +698,8 @@ class ThirdPersonControllerManager {
       mesh: root,
       chassisPivot,
       setCustomModel: applyCustomCar,
+      getActiveModelKey: () => pendingCarModel,
+      customCarWheels,
       carState,
       headLights,
       wheels,
@@ -1491,6 +1525,56 @@ class ThirdPersonControllerManager {
     }
   }
 
+  // Pure visual update used during automated 60s SIM mode (zero physics fighting / zero shaking!)
+  updateSimVisuals(dt, elapsed) {
+    const heli = this.entities.helicopter;
+    if (heli) {
+      heli.mainRotorPivot.rotation.y = (heli.mainRotorPivot.rotation.y + dt * MAIN_ROTOR.rate) % (Math.PI * 2);
+      heli.tailRotorPivot.rotation.x = (heli.tailRotorPivot.rotation.x + dt * TAIL_ROTOR.rate) % (Math.PI * 2);
+      heli.mainRotorDisc.sweep.value = dt * 0.5 * MAIN_ROTOR.rate;
+      heli.tailRotorDisc.sweep.value = dt * 0.5 * TAIL_ROTOR.rate;
+      if (this.activeMode === 'helicopter') {
+        heli.tiltPivot.rotation.x = 0.08;
+        heli.tiltPivot.rotation.z = Math.sin(elapsed * 1.4) * 0.05;
+      }
+    }
+    if (this.activeMode === 'car') {
+      const c = this.entities.car;
+      const forwardDist = (c.speed || 0) * dt;
+      c.wheelSpin = (c.wheelSpin + forwardDist / 0.35) % (Math.PI * 2);
+      c.chassisPivot.position.y = 0;
+      c.chassisPivot.rotation.x = 0;
+      c.chassisPivot.rotation.z = 0;
+      for (const w of c.wheels) {
+        w.tire.rotation.x = c.wheelSpin + (w.isFront ? 0.0 : 0.55);
+      }
+      const key = c.getActiveModelKey?.();
+      const pivots = key ? c.customCarWheels?.get(key) : null;
+      if (pivots) {
+        for (const wp of pivots) {
+          wp.pivot.rotation.x = (wp.pivot.rotation.x + forwardDist / wp.radius) % (Math.PI * 2);
+        }
+      }
+    } else if (this.activeMode === 'cyclist') {
+      const b = this.entities.cyclist;
+      const wheelStep = ((b.speed || 0) * dt) / 0.35;
+      if (b.frontWheel) b.frontWheel.rotation.x += wheelStep;
+      if (b.rearWheel) b.rearWheel.rotation.x += wheelStep;
+      b.leanPivot.rotation.z = 0;
+    } else if (this.activeMode === 'ironman') {
+      const im = this.entities.ironman;
+      im.suit?.animate?.(dt, elapsed, {
+        flying: true,
+        boosting: (im.speed || 0) > 45,
+        speed: im.speed || 0,
+        vy: 0,
+        firingTimer: 0,
+        turnInput: 0
+      });
+    }
+    this.poseCharacters(dt, this.getActiveEntity()?.position);
+  }
+
   update(dt, elapsed, focusPos = null) {
     const heli = this.entities.helicopter;
     heli.mainRotorPivot.rotation.y = (heli.mainRotorPivot.rotation.y + dt * MAIN_ROTOR.rate) % (Math.PI * 2);
@@ -1737,6 +1821,15 @@ class ThirdPersonControllerManager {
       w.tire.rotation.x = c.wheelSpin + (w.isFront ? 0.0 : 0.55);
       if (w.isFront) {
         w.steerPivot.rotation.y = c.steerAngle;
+      }
+    }
+    // Also spin the real wheel pivots on GLB cars (sports-car.glb FL/FR/RL/RR, sedan-car.glb FrontWheels/BackWheels!)
+    const activeKey = c.getActiveModelKey?.();
+    const customPivots = activeKey ? c.customCarWheels?.get(activeKey) : null;
+    if (customPivots) {
+      for (const wp of customPivots) {
+        const step = Math.sign(forwardDist / wp.radius) * Math.min(Math.abs(forwardDist / wp.radius), 0.55);
+        wp.pivot.rotation.x = (wp.pivot.rotation.x + step) % (Math.PI * 2);
       }
     }
   }
