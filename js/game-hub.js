@@ -77,7 +77,15 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     },
     onPlayerHit: () => {
       cameraSystem.addShake(0.28);
-      if (controllerManager.activeMode === 'car') propsDamage?.damageCarHood(0.05, 'gunfire');
+      const m = controllerManager.activeMode;
+      if (m === 'car' || m === 'cyclist' || m === 'helicopter' || m === 'boat') {
+        propsDamage?.damageCarHood(0.055, 'gunfire');
+      }
+    },
+    onVehicleCrash: ({ damage }) => {
+      cameraSystem.addShake(0.55);
+      propsDamage?.damageCarHood(damage, 'building');
+      showToast('💥 POLICE RAMMED YOUR VEHICLE!', '#ff5a1a', 1500);
     },
     onTacklePulse: () => {
       cameraSystem.addShake(0.22);
@@ -103,6 +111,23 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     onShake: (amt) => cameraSystem.addShake(amt),
     onCrime: (type) => {
       if (type === 'npc') missions.addCash(0);
+    },
+    onVehicleExploded: (mode) => {
+      controllerManager.exitActiveVehicle();
+      onSelectMode?.('person');
+      updateFlightUI();
+      showModeBar(5000);
+      police.playerHp = Math.max(0, police.playerHp - 55);
+      if (police.playerHp <= 0) {
+        police.bustedActive = true;
+        police.clearWanted(false);
+        bustedTitleEl.textContent = 'WASTED';
+        bustedSubEl.textContent = `Your ${mode} exploded while you were inside · -$300`;
+        missions.cash = Math.max(0, missions.cash - 300);
+        bustedModal.classList.remove('hidden');
+      } else {
+        showToast('💥 VEHICLE EXPLODED! -55 HP', '#ff3b30', 2600);
+      }
     }
   });
 
@@ -145,6 +170,8 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       <div id="police-tackle-sub">Move away to break free · Hold out 30s before arrest</div>
     </div>
 
+    <div id="vehicle-crit-warn" class="hidden">⚠️ VEHICLE BELOW 20% — LEAVE NOW!</div>
+
     <div id="busted-modal" class="hidden" role="dialog" aria-label="Busted">
       <div id="busted-box">
         <div id="busted-title">BUSTED</div>
@@ -165,7 +192,14 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
         <span id="gta-cash">$0</span>
         <span id="gta-stats-mini">🏚 0</span>
       </div>
-      <div id="gta-hp-track"><div id="gta-hp-fill"></div></div>
+      <div class="gta-hp-row">
+        <span id="gta-hp-label">❤️ PLAYER 100%</span>
+        <div id="gta-hp-track"><div id="gta-hp-fill"></div></div>
+      </div>
+      <div id="gta-veh-hp-row" class="gta-hp-row hidden">
+        <span id="gta-veh-hp-label">🚗 VEHICLE 100%</span>
+        <div id="gta-veh-hp-track"><div id="gta-veh-hp-fill"></div></div>
+      </div>
       <div id="gta-mission-title">MISSION</div>
       <div id="gta-mission-desc"></div>
       <div id="gta-mission-prog-wrap">
@@ -230,6 +264,11 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   const cashEl = hud.querySelector('#gta-cash');
   const statsMiniEl = hud.querySelector('#gta-stats-mini');
   const hpFill = hud.querySelector('#gta-hp-fill');
+  const hpLabel = hud.querySelector('#gta-hp-label');
+  const vehHpRow = hud.querySelector('#gta-veh-hp-row');
+  const vehHpLabel = hud.querySelector('#gta-veh-hp-label');
+  const vehHpFill = hud.querySelector('#gta-veh-hp-fill');
+  const vehCritWarn = hud.querySelector('#vehicle-crit-warn');
   const mTitle = hud.querySelector('#gta-mission-title');
   const mDesc = hud.querySelector('#gta-mission-desc');
   const mProgFill = hud.querySelector('#gta-mission-prog-fill');
@@ -505,6 +544,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     }
     if (def.mode === 'boat') {
       controllerManager.applyGarageVehicle(def, activeSuitStyle);
+      propsDamage.repairCar();
       onSelectMode?.('boat');
       showModeBar(5000);
       updateFlightUI();
@@ -880,6 +920,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
           }
           pk.ent.position.y = pk.vGroundY;
           controllerManager.applyGarageVehicle(pk.def, activeSuitStyle);
+          propsDamage.repairCar();
           pk.ent.position.set(pk.vx, pk.def.mode === 'helicopter' ? Math.max(pk.vGroundY + 0.2, pk.vGroundY) : pk.vGroundY, pk.vz);
           pk.ent.heading = pk.ent.heading || 0;
           pk.ent.mesh?.position.copy(pk.ent.position);
@@ -1014,7 +1055,29 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       }
       cashEl.textContent = `$${missions.cash.toLocaleString('en-US')}`;
       statsMiniEl.textContent = `🏚${destruction.collapsedCount} 🚓${police.destroyedCount} 👤${propsDamage.npcKilled} 🌳${propsDamage.propsDestroyed}`;
-      hpFill.style.width = `${Math.max(0, Math.min(100, police.playerHp))}%`;
+      const pHp = Math.max(0, Math.min(100, Math.round(police.playerHp)));
+      hpFill.style.width = `${pHp}%`;
+      hpLabel.textContent = `❤️ PLAYER ${pHp}%`;
+
+      // Separate Vehicle Health bar + pulsing <20% exit warning!
+      const mMode = controllerManager.activeMode;
+      const inVeh = (mMode === 'car' || mMode === 'cyclist' || mMode === 'helicopter' || mMode === 'boat') && !simState && !ride && !elevState;
+      if (inVeh) {
+        const vHp = propsDamage.vehicleHealth;
+        const vIcon = mMode === 'cyclist' ? '🏍️' : mMode === 'helicopter' ? '🚁' : mMode === 'boat' ? '🛥️' : '🚗';
+        vehHpRow.classList.remove('hidden');
+        vehHpLabel.textContent = `${vIcon} VEHICLE ${vHp}%`;
+        vehHpFill.style.width = `${vHp}%`;
+        vehHpFill.classList.toggle('low', vHp < 50 && vHp >= 20);
+        vehHpFill.classList.toggle('crit', vHp < 20);
+        const isCrit = vHp < 20;
+        vehCritWarn.classList.toggle('hidden', !isCrit);
+        exitBtn.classList.toggle('crit-exit', isCrit);
+      } else {
+        vehHpRow.classList.add('hidden');
+        vehCritWarn.classList.add('hidden');
+        exitBtn.classList.remove('crit-exit');
+      }
       mTitle.textContent = `MISSION ${missions.completedCount + 1}: ${mInfo.mission.title}`;
       mDesc.textContent = mInfo.mission.desc;
       mProgFill.style.width = `${Math.round(mInfo.progress * 100)}%`;

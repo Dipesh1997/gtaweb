@@ -29,7 +29,7 @@ function hideInstancedProp(mesh, origIdx) {
 }
 
 export class PropsAndDamageSystem {
-  constructor(scene, { controllerManager, streetDetails, trafficSystem, destructionSystem, policeSystem, onToast, onShake, onCrime }) {
+  constructor(scene, { controllerManager, streetDetails, trafficSystem, destructionSystem, policeSystem, onToast, onShake, onCrime, onVehicleExploded }) {
     this.scene = scene;
     this.controller = controllerManager;
     this.streetDetails = streetDetails;
@@ -39,6 +39,7 @@ export class PropsAndDamageSystem {
     this.onToast = onToast;
     this.onShake = onShake;
     this.onCrime = onCrime;
+    this.onVehicleExploded = onVehicleExploded;
 
     this.group = new THREE.Group();
     this.group.name = 'PropsAndDamage';
@@ -132,15 +133,28 @@ export class PropsAndDamageSystem {
       this.onToast?.('ENGINE SMOKING!', '#fde047', 1600);
     } else if (prev < 0.58 && this.hoodDamage >= 0.58) {
       this.onToast?.('BONNET ON FIRE! REPAIR IN GARAGE', '#ff5a1a', 2400);
+    } else if (prev < 0.80 && this.hoodDamage >= 0.80) {
+      this.onToast?.('⚠️ VEHICLE BELOW 20%! LEAVE NOW!', '#ff2233', 2800);
+      triggerHaptic(140, 240);
     } else if (prev < 1.0 && this.hoodDamage >= 1.0) {
-      this.criticalTimer = 2.2;
-      this.onToast?.('ENGINE CRITICAL! EXPLODING...', '#ff2233', 2200);
+      this.criticalTimer = 2.6;
+      this.onToast?.('🚨 VEHICLE CRITICAL! EXIT BEFORE BLAST!', '#ff2233', 2400);
       triggerHaptic(180, 255);
     }
   }
 
+  get vehicleHealth() {
+    return Math.max(0, Math.min(100, Math.round((1 - this.hoodDamage) * 100)));
+  }
+
+  get isVehicleCritical() {
+    return this.hoodDamage >= 0.80;
+  }
+
   explodeCar() {
-    const p = this.car.position.clone();
+    const activeMode = this.controller.activeMode;
+    const activeEnt = this.controller.getActiveEntity();
+    const p = activeEnt.position.clone();
     p.y += 1.0;
     this.destruction.spawnFireball(p, 11.5, 0xff5a12, 0.85);
     this.destruction.spawnFireball(p, 6.5, 0xffe46b, 0.45);
@@ -152,12 +166,16 @@ export class PropsAndDamageSystem {
     this.onShake?.(1.1);
     triggerHaptic(220, 255);
     this.police.addHeat(0.8);
-    this.car.speed = 0;
+    if (typeof activeEnt.speed === 'number') activeEnt.speed = 0;
     this.hoodDamage = 0;
     this.criticalTimer = 0;
     this.hoodFireGroup.visible = false;
     this.carExplodedRecently = 1.5;
-    this.onToast?.('CAR EXPLODED! NEW ONE READY', '#ff6a1a', 2200);
+    if (activeMode === 'car' || activeMode === 'cyclist' || activeMode === 'helicopter' || activeMode === 'boat') {
+      this.onVehicleExploded?.(activeMode, p);
+    } else {
+      this.onToast?.('VEHICLE EXPLODED!', '#ff6a1a', 2200);
+    }
   }
 
   spawnBrokenProp(prop, vx, vz) {

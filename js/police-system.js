@@ -216,7 +216,8 @@ export class PoliceSystem {
       heading: 0,
       hp: isAir ? 130 : 95,
       radius: isAir ? 3.2 : 2.6,
-      fireCooldown: 1.5 + Math.random() * 1.5
+      fireCooldown: 1.5 + Math.random() * 1.5,
+      ramCooldown: 0
     });
   }
 
@@ -292,11 +293,12 @@ export class PoliceSystem {
       while (diff < -Math.PI) diff += Math.PI * 2;
       u.heading += Math.max(-dt * 2.8, Math.min(dt * 2.8, diff));
 
-      const stopDist = u.air ? 22 : 9.5;
-      const moveFactor = dH > stopDist ? 1 : 0.22;
+      const inVehicle = this.controller.activeMode === 'car' || this.controller.activeMode === 'cyclist' || this.controller.activeMode === 'boat';
+      const stopDist = u.air ? 22 : (inVehicle ? 0.0 : 4.5);
+      const moveFactor = dH > stopDist ? 1 : 0.25;
       const nx = Math.sin(u.heading), nz = Math.cos(u.heading);
-      u.vx += (nx * desiredSpeed * moveFactor - u.vx) * Math.min(1, dt * 3.2);
-      u.vz += (nz * desiredSpeed * moveFactor - u.vz) * Math.min(1, dt * 3.2);
+      u.vx += (nx * desiredSpeed * moveFactor - u.vx) * Math.min(1, dt * 3.8);
+      u.vz += (nz * desiredSpeed * moveFactor - u.vz) * Math.min(1, dt * 3.8);
 
       u.x += u.vx * dt;
       u.z += u.vz * dt;
@@ -325,6 +327,49 @@ export class PoliceSystem {
 
       u.mesh.position.set(u.x, u.y, u.z);
       u.mesh.rotation.y = u.heading;
+
+      // REAL Police Car <-> Player Vehicle Crash / Ramming Physics!
+      u.ramCooldown = Math.max(0, (u.ramCooldown || 0) - dt);
+      if (!u.air && u.ramCooldown <= 0 && inVehicle && dV < 3.5) {
+        const minHitDist = this.controller.activeMode === 'cyclist' ? 3.4 : 4.35;
+        if (dH < minHitDist && dH > 0.01) {
+          u.ramCooldown = 0.65;
+          const pushX = dx / dH;
+          const pushZ = dz / dH;
+          const relSpeed = Math.max(8, Math.hypot(u.vx, u.vz) + Math.abs(entity.speed || 0) * 0.45);
+          const overlap = minHitDist - dH + 0.45;
+          // Push player car physically & bounce police car back on impact!
+          playerPos.x += pushX * overlap * 0.72;
+          playerPos.z += pushZ * overlap * 0.72;
+          u.x -= pushX * (overlap * 0.65 + 0.8);
+          u.z -= pushZ * (overlap * 0.65 + 0.8);
+          u.vx = -pushX * 9.5;
+          u.vz = -pushZ * 9.5;
+          u.mesh.position.set(u.x, u.y, u.z);
+
+          // Deflect / spin player vehicle slightly from the ram!
+          if (typeof entity.heading === 'number') {
+            entity.heading += (Math.random() < 0.5 ? -1 : 1) * 0.14;
+          }
+          if (typeof entity.speed === 'number') {
+            entity.speed *= 0.62;
+          }
+          if (entity.vx !== undefined) entity.vx += pushX * Math.min(18, relSpeed * 0.55);
+          if (entity.vz !== undefined) entity.vz += pushZ * Math.min(18, relSpeed * 0.55);
+
+          // Crash spark shower at contact point
+          const hitPt = new THREE.Vector3((u.x + playerPos.x) * 0.5, playerPos.y + 0.9, (u.z + playerPos.z) * 0.5);
+          this.destruction.spawnSparks(hitPt, new THREE.Vector3(0, 1, 0), 12, 0xffd166, 17);
+          triggerHaptic(90, 230);
+
+          // Damage player's vehicle AND damage police car if player slammed them hard!
+          const vehDmg = Math.min(0.22, 0.09 + (relSpeed - 8) * 0.004);
+          this.hooks.onVehicleCrash?.({ damage: vehDmg, speed: relSpeed, unit: u, point: hitPt });
+          if (Math.abs(entity.speed || 0) > 10) {
+            this.damageUnit(u, 28, hitPt);
+          }
+        }
+      }
 
       // Police firing / pursuit pressure
       u.fireCooldown -= dt;

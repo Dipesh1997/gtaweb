@@ -18,4 +18,4 @@
 - **Boat** (`e02dSDtIoo1`) — by **Poly by Google**, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
 - **Elevator** (`8Yfw9zU245s`) — by **Poly by Google**, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
 
-Base city simulation derived from **Slop New York** (MIT License) with free-roam destruction/flight concepts inspired by **AEGIS** (AEGIS Attribution License — keep `LICENSE` and credits).
+Base city simulation derived from **Slop New York** (MIT License) with free-roam destruction/flight concepts and the `aegis-titan.glb` armor model from **AEGIS** (AEGIS Attribution License — keep `LICENSE` and credits).

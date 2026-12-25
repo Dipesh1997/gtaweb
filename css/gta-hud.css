@@ -71,6 +71,73 @@
   z-index: 120;
 }
 #busted-modal.hidden { display: none; }
+
+/* Player + Vehicle Dual Health Bars & <20% Leave-Vehicle Warning */
+.gta-hp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+.gta-hp-row.hidden { display: none; }
+#gta-hp-label, #gta-veh-hp-label {
+  font-size: 9px;
+  font-weight: 900;
+  color: #e2e8f0;
+  min-width: 78px;
+  white-space: nowrap;
+}
+#gta-hp-track, #gta-veh-hp-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+#gta-veh-hp-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #38bdf8, #22c55e);
+  transition: width 0.15s linear;
+}
+#gta-veh-hp-fill.low { background: linear-gradient(90deg, #f59e0b, #facc15); }
+#gta-veh-hp-fill.crit { background: linear-gradient(90deg, #dc2626, #ef4444); }
+
+#vehicle-crit-warn {
+  position: fixed;
+  top: 140px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border-radius: 12px;
+  background: rgba(127, 29, 29, 0.94);
+  border: 2px solid #f87171;
+  color: #fef2f2;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  z-index: 80;
+  box-shadow: 0 0 22px rgba(239, 68, 68, 0.7);
+  pointer-events: none;
+  animation: critPulse 0.55s ease-in-out infinite alternate;
+}
+#vehicle-crit-warn.hidden { display: none; }
+#btn-exit-vehicle.crit-exit {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.95) !important;
+  animation: critPulse 0.5s ease-in-out infinite alternate;
+}
+@keyframes critPulse {
+  from { transform: translateX(-50%) scale(1.0); opacity: 0.9; }
+  to { transform: translateX(-50%) scale(1.06); opacity: 1; }
+}
+#btn-exit-vehicle.crit-exit {
+  animation-name: exitCritPulse;
+}
+@keyframes exitCritPulse {
+  from { transform: scale(1.0); }
+  to { transform: scale(1.1); }
+}
 #busted-box {
   min-width: 280px;
   padding: 24px 30px;
