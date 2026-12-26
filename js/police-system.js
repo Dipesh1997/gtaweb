@@ -321,6 +321,13 @@ export class PoliceSystem {
     }
   }
 
+  getMaxPoliceCount() {
+    // Initial 10 fights (0–9 escapes): 3 police; every +10 escapes adds +3 (6, 9, 12, ...), safety-capped for smooth FPS
+    const tierMax = 3 + Math.floor(this.escapeCount / 10) * 3;
+    const hardCap = GFX.id === 'perf' ? 12 : 18;
+    return Math.min(tierMax, hardCap);
+  }
+
   getTargets() {
     return this.units;
   }
@@ -356,7 +363,7 @@ export class PoliceSystem {
   }
 
   spawnUnit(playerPos, isAir = false, forceBoat = false) {
-    if (this.units.length >= Math.min(GFX.maxPolice, 1 + this.stars)) return;
+    if (this.units.length >= this.getMaxPoliceCount()) return;
     const playerInWater = forceBoat || this.controller.activeMode === 'boat' || !!this.controller.entities.person?.swimming || isWaterPoint(playerPos.x, playerPos.z);
     const isBoat = !isAir && playerInWater;
 
@@ -449,9 +456,9 @@ export class PoliceSystem {
       }
     }
 
-    // Spawn units up to wanted cap (skip respawning if player just wiped out the squad!)
+    // Spawn units up to tiered escape cap (3 for first 10 fights, +3 every 10 escapes: 6, 9, 12...)
     this.spawnCooldown -= dt;
-    const targetCount = Math.min(GFX.maxPolice, 1 + this.stars);
+    const targetCount = this.getMaxPoliceCount();
     if (this.spawnCooldown <= 0 && this.units.length < targetCount && !this.isEscaping && !this.squadCleared) {
       const wantAir = this.stars >= 3 && (playerPos.y > 18 || Math.random() < 0.35);
       this.spawnUnit(playerPos, wantAir);

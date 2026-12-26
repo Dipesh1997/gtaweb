@@ -73,7 +73,15 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   const police = new PoliceSystem(scene, controllerManager, destruction, {
     onEvaded: (stars) => {
       const bonus = missions.recordEvaded(stars);
-      showToast(`EVADED POLICE! +$${bonus}`, '#34d399', 2600);
+      const nextCap = police.getMaxPoliceCount();
+      const tierUp = police.escapeCount > 0 && police.escapeCount % 10 === 0;
+      showToast(
+        tierUp
+          ? `EVADED! +$${bonus} · NEXT: ${nextCap} POLICE UNITS!`
+          : `EVADED POLICE! +$${bonus}`,
+        tierUp ? '#facc15' : '#34d399',
+        tierUp ? 3200 : 2600
+      );
       triggerHaptic(120, 200);
     },
     onUnitDestroyed: () => {
