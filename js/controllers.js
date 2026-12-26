@@ -646,6 +646,61 @@ class ThirdPersonControllerManager {
     let pendingCarModel = null;
     let carEntityRef = null;
 
+    const stolenTrafficSlots = new Map();
+    const stolenTrafficMats = new Map();
+    const stolenTrafficWheels = new Map();
+    const ensureStolenTrafficSlot = (bodyType, paintHex = 0xd91a2a) => {
+      const spec = BODY_SPECS[bodyType];
+      if (!spec) return null;
+      const key = `traffic-${bodyType}`;
+      if (!stolenTrafficSlots.has(bodyType)) {
+        const grp = new THREE.Group();
+        grp.name = `CustomCar_${key}`;
+        grp.visible = false;
+        const mat = createLoftedCarMaterial(spec, paintHex);
+        const bodyMesh = new THREE.Mesh(buildCarGeometry(spec, false), mat);
+        bodyMesh.castShadow = true;
+        bodyMesh.receiveShadow = true;
+        grp.add(bodyMesh);
+        // 4 exact steerable & spinning wheels for this specific stolen vehicle bodyType!
+        const lGeo = buildSteerableWheelGeo(spec, -1);
+        const rGeo = buildSteerableWheelGeo(spec, 1);
+        const wMat = createCarWheelMaterial({ wheelRadius: spec.wheelRadius });
+        const wPivots = [];
+        for (const wc of [
+          { side: -1, z: spec.wheelZ, isFront: true },
+          { side: 1, z: spec.wheelZ, isFront: true },
+          { side: -1, z: -spec.wheelZ, isFront: false },
+          { side: 1, z: -spec.wheelZ, isFront: false }
+        ]) {
+          const pv = new THREE.Group();
+          pv.position.set(wc.side * spec.wheelX, spec.wheelRadius, wc.z);
+          const tire = new THREE.Mesh(wc.side < 0 ? lGeo : rGeo, wMat);
+          tire.castShadow = true;
+          pv.add(tire);
+          grp.add(pv);
+          wPivots.push({ pivot: tire, radius: spec.wheelRadius, isFront: wc.isFront, steerPivot: pv });
+        }
+        chassisPivot.add(grp);
+        customCarSlots.set(key, grp);
+        customCarWheels.set(key, wPivots);
+        stolenTrafficSlots.set(bodyType, grp);
+        stolenTrafficMats.set(bodyType, mat);
+        stolenTrafficWheels.set(bodyType, wPivots);
+      } else {
+        // Update body paint color cleanly to match the exact stolen car/van/SUV!
+        const oldMat = stolenTrafficMats.get(bodyType);
+        const newMat = createLoftedCarMaterial(spec, paintHex);
+        const grp = stolenTrafficSlots.get(bodyType);
+        if (grp && grp.children[0]) {
+          grp.children[0].material = newMat;
+          oldMat?.dispose?.();
+          stolenTrafficMats.set(bodyType, newMat);
+        }
+      }
+      return key;
+    };
+
     const applyCustomCar = (key) => {
       pendingCarModel = key || null;
       const showBase = !key || !customCarSlots.has(key);
@@ -657,6 +712,18 @@ class ThirdPersonControllerManager {
           carEntityRef.chaseDistance = 17.0;
           carEntityRef.chaseHeight = 7.4;
           carEntityRef.cameraTargetOffset.y = 1.6;
+        } else if (key === 'traffic-van') {
+          carEntityRef.chaseDistance = 7.6;
+          carEntityRef.chaseHeight = 3.2;
+          carEntityRef.cameraTargetOffset.y = 1.35;
+        } else if (key === 'traffic-pickup' || key === 'traffic-minivan') {
+          carEntityRef.chaseDistance = 6.9;
+          carEntityRef.chaseHeight = 2.85;
+          carEntityRef.cameraTargetOffset.y = 1.2;
+        } else if (key === 'traffic-suv') {
+          carEntityRef.chaseDistance = 6.3;
+          carEntityRef.chaseHeight = 2.55;
+          carEntityRef.cameraTargetOffset.y = 1.1;
         } else {
           carEntityRef.chaseDistance = 5.5;
           carEntityRef.chaseHeight = 2.12;
@@ -754,6 +821,10 @@ class ThirdPersonControllerManager {
       mesh: root,
       chassisPivot,
       setCustomModel: applyCustomCar,
+      setStolenTrafficModel: (bodyType, paintHex) => {
+        const key = ensureStolenTrafficSlot(bodyType, paintHex);
+        applyCustomCar(key || null);
+      },
       getActiveModelKey: () => pendingCarModel,
       customCarWheels,
       carState,

@@ -723,21 +723,42 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
         playerCar.label = 'Stolen Police Cruiser';
         controllerManager.carDriveConfig = { speed: 48, reverseSpeed: 12, acceleration: 6.8, powerSpeed: 17, rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 10.5, wheelbase: 2.76, grip: 11, cornering: 11.5 };
       } else {
-        playerCar.setCustomModel?.(null);
-        playerCar.label = 'Stolen Car';
-        controllerManager.carDriveConfig = { speed: 42, reverseSpeed: 11, acceleration: 5.4, powerSpeed: 16, rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9.5, wheelbase: 2.76, grip: 10, cornering: 11 };
-        playerCar.mesh.traverse((child) => {
-          if (child.isMesh && child.material && child.material.color && child.name && /body|shell|chassis|door|hood/i.test(child.name)) {
-            child.material.color.setHex(carColor);
-          }
-        });
+        const bt = v.bodyType || 'sedan';
+        if (bt === 'taxi') {
+          playerCar.setCustomModel?.(null);
+          playerCar.label = 'Stolen NYC Taxi';
+          controllerManager.carDriveConfig = { speed: 42, reverseSpeed: 11, acceleration: 5.4, powerSpeed: 16, rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9.5, wheelbase: 2.76, grip: 10, cornering: 11 };
+        } else {
+          playerCar.setStolenTrafficModel?.(bt, carColor);
+          const labels = {
+            sedan: 'Stolen Sedan',
+            suv: 'Stolen SUV',
+            minivan: 'Stolen Minivan',
+            pickup: 'Stolen Pickup Truck',
+            van: 'Stolen Cargo Van'
+          };
+          const cfgs = {
+            sedan:   { speed: 44, reverseSpeed: 11, acceleration: 5.8, powerSpeed: 16, rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9.8, wheelbase: 2.76, grip: 10.5, cornering: 11.2 },
+            suv:     { speed: 40, reverseSpeed: 11, acceleration: 5.0, powerSpeed: 15, rolling: 0.18, drag: 0.0013, coast: 0.58, brake: 9.2, wheelbase: 2.8, grip: 10, cornering: 10.2 },
+            minivan: { speed: 36, reverseSpeed: 10, acceleration: 4.5, powerSpeed: 14, rolling: 0.18, drag: 0.0014, coast: 0.56, brake: 8.8, wheelbase: 3.0, grip: 9.5, cornering: 9.5 },
+            pickup:  { speed: 38, reverseSpeed: 10, acceleration: 4.8, powerSpeed: 15, rolling: 0.18, drag: 0.0014, coast: 0.56, brake: 9.0, wheelbase: 3.4, grip: 9.5, cornering: 9.4 },
+            van:     { speed: 34, reverseSpeed: 10, acceleration: 4.2, powerSpeed: 13.5, rolling: 0.18, drag: 0.0015, coast: 0.55, brake: 8.6, wheelbase: 3.4, grip: 9.2, cornering: 8.8 }
+          };
+          playerCar.label = labels[bt] || 'Stolen Car';
+          controllerManager.carDriveConfig = cfgs[bt] || cfgs.sedan;
+        }
       }
       propsDamage.repairCar();
       controllerManager.setMode('car');
       onSelectMode?.('car');
       cameraSystem.resetForTeleport();
       police.addHeat(v.isPolice ? 1.4 : hj.target.isBus ? 1.1 : 0.75);
-      showToast(hj.target.isBus ? '🚌 BUS HIJACKED! +★' : v.isPolice ? '🚓 POLICE CAR STOLEN! +★★' : '🚗 VEHICLE STOLEN! +★', '#ff5a1a', 1900);
+      const stolenMsg = hj.target.isBus
+        ? '🚌 BUS HIJACKED! +★'
+        : v.isPolice
+          ? '🚓 POLICE CAR STOLEN! +★★'
+          : ({ van: '🚐 VAN STOLEN! +★', pickup: '🛻 PICKUP STOLEN! +★', minivan: '🚐 MINIVAN STOLEN! +★', suv: '🚙 SUV STOLEN! +★', taxi: '🚕 TAXI STOLEN! +★' }[v.bodyType] || '🚗 SEDAN STOLEN! +★');
+      showToast(stolenMsg, '#ff5a1a', 1900);
     } else if (hj.target.type === 'police') {
       const u = hj.target.unit;
       u.alive = false;
