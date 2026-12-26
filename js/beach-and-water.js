@@ -665,6 +665,14 @@ export function createBeachAndWaterSystem(scene) {
   return {
     group, update,
     setDestroyCallback, damageNear, damageRay, resetAll,
+    getAiBoats: () => aiBoats.filter((b) => b.alive && !b.sinking),
+    takeAiBoat: (boat) => {
+      if (!boat || !boat.alive) return false;
+      boat.alive = false;
+      boat.sinking = false;
+      boat.mesh.visible = false;
+      return true;
+    },
     center: BEACH_CENTER,
     spawn: BEACH_SPAWN,
     radius: BEACH_RADIUS,

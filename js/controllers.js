@@ -693,6 +693,37 @@ class ThirdPersonControllerManager {
     };
     loadCarSlot('sports-car', './models/sports-car.glb', 4.6);
     loadCarSlot('sedan-car', './models/sedan-car.glb', 4.5);
+    loadCarSlot('police-car', './models/police-car.glb', 4.5);
+    // Real NYC Bus slot so hijacking any street bus lets you drive an actual MTA-style bus!
+    const busHolder = new THREE.Group();
+    busHolder.name = 'CustomCar_nyc-bus';
+    busHolder.visible = false;
+    const busBodyMat = new THREE.MeshStandardNodeMaterial({ color: 0x0f4c9a, roughness: 0.38, metalness: 0.25 });
+    const busWhiteMat = new THREE.MeshStandardNodeMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.15 });
+    const busGlassMat = new THREE.MeshStandardNodeMaterial({ color: 0x162230, roughness: 0.14, metalness: 0.78 });
+    const busBody = new THREE.Mesh(new THREE.BoxGeometry(2.55, 2.25, 10.6), busWhiteMat);
+    busBody.position.y = 1.68;
+    const busStripe = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.72, 10.66), busBodyMat);
+    busStripe.position.y = 0.92;
+    const busWin = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.85, 9.8), busGlassMat);
+    busWin.position.y = 2.08;
+    const busRoof = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.22, 6.4), busBodyMat);
+    busRoof.position.y = 2.92;
+    busHolder.add(busBody, busStripe, busWin, busRoof);
+    const busWheelGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.34, 12);
+    busWheelGeo.rotateZ(Math.PI * 0.5);
+    const busTireMat = new THREE.MeshStandardNodeMaterial({ color: 0x181a1f, roughness: 0.88 });
+    const busWheelPivots = [];
+    for (const [wx, wz] of [[-1.18, 3.2], [1.18, 3.2], [-1.18, -3.2], [1.18, -3.2]]) {
+      const p = new THREE.Group();
+      p.position.set(wx, 0.48, wz);
+      p.add(new THREE.Mesh(busWheelGeo, busTireMat));
+      busHolder.add(p);
+      busWheelPivots.push({ pivot: p, radius: 0.48, isFront: wz > 0 });
+    }
+    chassisPivot.add(busHolder);
+    customCarSlots.set('nyc-bus', busHolder);
+    customCarWheels.set('nyc-bus', busWheelPivots);
 
     this.scene.add(root);
 

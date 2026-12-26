@@ -29,9 +29,9 @@ function makeStation(id, name, sub, x, z, yaw, trainLocalDir = 1) {
   const sin = Math.sin(yaw), cos = Math.cos(yaw);
   // Face toward the arriving train (-trainLocalDir along station local X)
   const faceX = -trainLocalDir;
-  // Sidewalk-curb elevator coordinates (clear of tracks, traffic & player sightline!)
+  // Footpath/sidewalk elevator coordinates (elz=12.2 clears 18.3m AND 21.3m roadways so cars never pass through!)
   const elx = -6.0;
-  const elz = 9.6 * platSide;
+  const elz = 12.2 * platSide;
   return {
     id, name, sub, x, z, yaw, platSide, trainLocalDir,
     platformY: PLATFORM_Y,
@@ -582,7 +582,7 @@ export function createRailwaySystem(scene) {
   const beaconMat = new THREE.MeshBasicNodeMaterial({ color: 0x38bdf8 });
   const railPostGeo = new THREE.BoxGeometry(0.18, PLATFORM_Y + 3.6, 0.18);
   const glassGeo = new THREE.BoxGeometry(2.35, PLATFORM_Y + 3.2, 2.35);
-  const bridgeGeo = new THREE.BoxGeometry(2.5, 0.28, 2.9);
+  const bridgeGeo = new THREE.BoxGeometry(2.5, 0.28, 5.4);
   const topCapGeo = new THREE.BoxGeometry(2.65, 0.28, 2.65);
 
   for (const st of RAIL_STATIONS) {
@@ -613,9 +613,9 @@ export function createRailwaySystem(scene) {
     beacon.position.set(0, 3.65, 0);
     shaft.add(beacon);
 
-    // Connecting skybridge walkway straight from elevator upper doorway onto the blue platform!
+    // Connecting skybridge walkway straight from sidewalk elevator upper doorway onto the blue platform!
     const bridge = new THREE.Mesh(bridgeGeo, bridgeMat);
-    bridge.position.set(0, PLATFORM_Y - 0.14, -st.platSide * 1.9);
+    bridge.position.set(0, PLATFORM_Y - 0.14, -st.platSide * 3.15);
     shaft.add(bridge);
 
     // Moving cab placeholder (filled once elevator.glb finishes loading)

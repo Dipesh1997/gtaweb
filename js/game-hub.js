@@ -553,16 +553,39 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       if (!list) return;
       for (let i = 0; i < list.length; i++) {
         const v = list[i];
-        if (!v || !v.edge) continue;
+        if (!v || !v.edge || v.x > 90000) continue;
         const d = Math.hypot(v.x - p.x, v.z - p.z);
-        if (d < bestD) {
+        const reach = isBus ? 9.5 : bestD;
+        if (d < reach && d < bestD + (isBus ? 2.5 : 0)) {
           bestD = d;
-          best = { type: 'traffic', vehicle: v, isBus, dist: d, label: 'STEAL' };
+          best = { type: 'traffic', vehicle: v, isBus, dist: d, label: isBus ? 'HIJACK BUS' : v.isPolice ? 'STEAL COP' : 'STEAL' };
         }
       }
     };
     checkTraffic(trafficSystem?.cars, false);
     checkTraffic(trafficSystem?.buses, true);
+
+    // 3. Check active Police Cruisers (not airborne drones)
+    for (let i = 0; i < police.units.length; i++) {
+      const u = police.units[i];
+      if (!u.alive || u.air) continue;
+      const d = Math.hypot(u.x - p.x, u.z - p.z);
+      if (d < 8.5 && d < bestD + 1.5) {
+        bestD = d;
+        best = { type: 'police', unit: u, dist: d, label: 'STEAL COP' };
+      }
+    }
+
+    // 4. Check live AI Boats & Yachts cruising on the East River!
+    const aiBoats = beachRef?.getAiBoats?.() || [];
+    for (let i = 0; i < aiBoats.length; i++) {
+      const b = aiBoats[i];
+      const d = Math.hypot(b.x - p.x, b.z - p.z);
+      if (d < 15.0 && Math.abs(p.y - b.y) < 6.0) {
+        bestD = d;
+        best = { type: 'ai_boat', boat: b, dist: d, label: b.name?.includes('YACHT') ? 'BOARD YACHT' : 'BOARD BOAT' };
+      }
+    }
     return best;
   }
   const garageModal = hud.querySelector('#gta-garage-modal');
@@ -621,58 +644,120 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       return;
     }
 
-    // Step player out onto ground right where they are
+    // Drop vehicle right at the player's spot & immediately seat them inside ready to drive!
     const prev = controllerManager.getActiveEntity();
     const px = prev.position.x, pz = prev.position.z, h = prev.heading;
-    const groundY = controllerManager.getGroundHeight(px, pz, 'person');
-    const p = controllerManager.entities.person;
-    if (controllerManager.activeMode !== 'person') {
-      onSelectMode?.('person');
-      p.position.set(px, groundY, pz);
-      p.heading = h;
-      p.speed = 0;
-      p._onRoof = false;
-      p.mesh.position.copy(p.position);
-      p.mesh.rotation.y = h;
-      p.rig?.reset?.(px, pz, h, () => groundY, controllerManager);
+    const ent = controllerManager.applyGarageVehicle(def, activeSuitStyle);
+    const vGroundY = controllerManager.getGroundHeight(px, pz, def.mode === 'helicopter' ? 'person' : def.mode);
+    if (ent) {
+      ent.position.set(px, def.mode === 'helicopter' ? Math.max(vGroundY + 0.25, vGroundY) : vGroundY, pz);
+      ent.heading = h;
+      ent.speed = 0;
+      if (ent.mesh) {
+        ent.mesh.visible = true;
+        ent.mesh.position.copy(ent.position);
+        ent.mesh.rotation.y = h;
+      }
+      if (def.mode === 'cyclist' && ent.riderCrowd) {
+        ent.riderCrowd.meshes.forEach((m) => { m.visible = true; });
+        if (ent.helmet) ent.helmet.visible = true;
+      }
     }
-
-    // Drop vehicle ~3.6m ahead of the player so they visibly walk 2-3 steps to enter it!
-    const sinH = Math.sin(h), cosH = Math.cos(h);
-    const vx = px + sinH * 3.6;
-    const vz = pz + cosH * 3.6;
-    const vGroundY = controllerManager.getGroundHeight(vx, vz, def.mode === 'helicopter' ? 'person' : def.mode);
-
-    const ent = controllerManager.entities[def.mode];
-    if (!ent) return;
-    controllerManager.activeVehicleId = def.id;
-    ent.label = def.name;
-    if (def.mode === 'car') {
-      ent.setCustomModel?.(def.model || null);
-      propsDamage.repairCar();
-    } else if (def.mode === 'cyclist') {
-      ent.setCustomModel?.(def.model || null);
-    }
-    ent.speed = 0;
-    ent.heading = h + Math.PI * 0.5;
-    ent.position.set(vx, vGroundY + 4.8, vz);
-    if (ent.mesh) {
-      ent.mesh.visible = true;
-      ent.mesh.position.copy(ent.position);
-      ent.mesh.rotation.y = ent.heading;
-    }
-    if (def.mode === 'cyclist' && ent.riderCrowd) {
-      ent.riderCrowd.meshes.forEach((m) => { m.visible = false; });
-      if (ent.helmet) ent.helmet.visible = false;
-    }
-
-    pendingPickup = {
-      def, ent, vx, vz, vGroundY, vy: vGroundY + 4.8, vVel: 0,
-      landed: false, bounced: false, walkStartTimer: 0.35, elapsed: 0
-    };
+    propsDamage.repairCar();
+    onSelectMode?.(controllerManager.activeMode);
+    showModeBar(5000);
+    updateFlightUI();
     renderGarage();
-    showToast(`DROPPING ${def.name.toUpperCase()}...`, '#fde047', 1600);
-    triggerHaptic(40, 160);
+    destruction.spawnSparks(new THREE.Vector3(px, vGroundY + 0.4, pz), new THREE.Vector3(0, 1, 0), 8, 0xfde047, 10);
+    cameraSystem.addShake(0.2);
+    showToast(`${def.name.toUpperCase()} READY — DRIVE!`, '#4ade80', 1800);
+    triggerHaptic(50, 200);
+  }
+
+  // GTA-style Punch & Pull-Out-Driver Hijack Animation state + tumbling ejected driver pool
+  let pendingHijack = null;
+  const ejectedDrivers = [];
+  function spawnEjectedDriver(x, y, z, outX, outZ, shirtColor = 0x3b82f6) {
+    const g = new THREE.Group();
+    const skinMat = new THREE.MeshStandardNodeMaterial({ color: 0xe0ac69, roughness: 0.7 });
+    const shirtMat = new THREE.MeshStandardNodeMaterial({ color: shirtColor, roughness: 0.8 });
+    const pantsMat = new THREE.MeshStandardNodeMaterial({ color: 0x1e293b, roughness: 0.85 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.22), shirtMat);
+    torso.position.y = 0.95;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), skinMat);
+    head.position.y = 1.38;
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.65, 0.20), pantsMat);
+    legs.position.y = 0.36;
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.48, 0.12), shirtMat);
+    armL.position.set(-0.28, 0.96, 0);
+    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.48, 0.12), shirtMat);
+    armR.position.set(0.28, 0.96, 0);
+    g.add(torso, head, legs, armL, armR);
+    g.position.set(x, y + 0.3, z);
+    scene.add(g);
+    ejectedDrivers.push({
+      mesh: g, vx: outX * 5.8, vy: 3.4, vz: outZ * 5.8,
+      rotX: 3.5, rotZ: -2.8, life: 2.3, rested: false
+    });
+  }
+
+  function finishHijack(hj) {
+    if (hj.target.type === 'traffic') {
+      const v = hj.target.vehicle;
+      const carColor = v.paint ? new THREE.Color(v.paint[0], v.paint[1], v.paint[2]).getHex() : 0xd91a2a;
+      v.edge = null;
+      v.speed = 0;
+      v.x = 99999;
+      v.z = 99999;
+      const playerCar = controllerManager.entities.car;
+      playerCar.position.set(hj.vx, controllerManager.getGroundHeight(hj.vx, hj.vz, 'car'), hj.vz);
+      playerCar.heading = hj.vyaw;
+      playerCar.speed = 0;
+      playerCar.vx = playerCar.vz = 0;
+      if (hj.target.isBus) {
+        playerCar.setCustomModel?.('nyc-bus');
+        playerCar.label = 'Hijacked NYC Bus';
+        controllerManager.carDriveConfig = { speed: 29, reverseSpeed: 10, acceleration: 4.5, powerSpeed: 14, rolling: 0.18, drag: 0.0014, coast: 0.55, brake: 9.0, wheelbase: 5.2, grip: 9, cornering: 8.5 };
+      } else if (v.isPolice) {
+        playerCar.setCustomModel?.('police-car');
+        playerCar.label = 'Stolen Police Cruiser';
+        controllerManager.carDriveConfig = { speed: 48, reverseSpeed: 12, acceleration: 6.8, powerSpeed: 17, rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 10.5, wheelbase: 2.76, grip: 11, cornering: 11.5 };
+      } else {
+        playerCar.setCustomModel?.(null);
+        playerCar.label = 'Stolen Car';
+        controllerManager.carDriveConfig = { speed: 42, reverseSpeed: 11, acceleration: 5.4, powerSpeed: 16, rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9.5, wheelbase: 2.76, grip: 10, cornering: 11 };
+        playerCar.mesh.traverse((child) => {
+          if (child.isMesh && child.material && child.material.color && child.name && /body|shell|chassis|door|hood/i.test(child.name)) {
+            child.material.color.setHex(carColor);
+          }
+        });
+      }
+      propsDamage.repairCar();
+      controllerManager.setMode('car');
+      onSelectMode?.('car');
+      police.addHeat(v.isPolice ? 1.4 : hj.target.isBus ? 1.1 : 0.75);
+      showToast(hj.target.isBus ? '🚌 BUS HIJACKED! +★' : v.isPolice ? '🚓 POLICE CAR STOLEN! +★★' : '🚗 VEHICLE STOLEN! +★', '#ff5a1a', 1900);
+    } else if (hj.target.type === 'police') {
+      const u = hj.target.unit;
+      u.alive = false;
+      u.mesh.removeFromParent();
+      const playerCar = controllerManager.entities.car;
+      playerCar.setCustomModel?.('police-car');
+      playerCar.position.set(hj.vx, controllerManager.getGroundHeight(hj.vx, hj.vz, 'car'), hj.vz);
+      playerCar.heading = hj.vyaw;
+      playerCar.speed = 0;
+      playerCar.vx = playerCar.vz = 0;
+      playerCar.label = 'Stolen Police Cruiser';
+      controllerManager.carDriveConfig = { speed: 48, reverseSpeed: 12, acceleration: 6.8, powerSpeed: 17, rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 10.5, wheelbase: 2.76, grip: 11, cornering: 11.5 };
+      propsDamage.repairCar();
+      controllerManager.setMode('car');
+      onSelectMode?.('car');
+      police.addHeat(1.4);
+      showToast('🚓 POLICE CAR STOLEN! +★★', '#ff5a1a', 1900);
+    }
+    updateFlightUI();
+    showModeBar(5000);
+    triggerHaptic(75, 220);
   }
 
   // Build Garage cards
@@ -793,52 +878,58 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     triggerHaptic(30, 140);
   });
 
-  // STEAL / ENTER nearest vehicle when walking
+  // STEAL / ENTER nearest vehicle when walking (with punch + pull-out-driver hijack animation!)
   stealBtn.addEventListener('click', () => {
+    if (pendingHijack) return;
     const target = nearbyVehicleTarget || findNearestStealableVehicle();
     if (!target) return;
     if (target.type === 'parked') {
       controllerManager.setMode(target.mode);
       onSelectMode?.(target.mode);
       showToast(`ENTERED ${target.mode.toUpperCase()}`, '#4ade80', 1300);
-    } else if (target.type === 'traffic') {
-      const v = target.vehicle;
-      const vx = v.x, vz = v.z, vyaw = v.yaw || 0;
-      const carColor = v.paint ? new THREE.Color(v.paint[0], v.paint[1], v.paint[2]).getHex() : 0xd91a2a;
-      // Remove stolen AI car from traffic simulation cleanly
-      v.edge = null;
-      v.speed = 0;
-      v.x = 99999;
-      v.z = 99999;
-      // Put player inside their stolen car at exact position & heading!
-      const playerCar = controllerManager.entities.car;
-      playerCar.position.set(vx, controllerManager.getGroundHeight(vx, vz, 'car'), vz);
-      playerCar.heading = vyaw;
-      playerCar.speed = 0;
-      playerCar.vx = playerCar.vz = 0;
-      playerCar.label = target.isBus ? 'Hijacked Bus' : (v.isPolice ? 'Stolen Police Cruiser' : 'Stolen Car');
-      controllerManager.carDriveConfig = {
-        speed: v.isPolice ? 48 : target.isBus ? 28 : 42,
-        reverseSpeed: 11,
-        acceleration: v.isPolice ? 6.5 : 5.4,
-        powerSpeed: 16,
-        rolling: 0.18, drag: 0.0012, coast: 0.6, brake: 9.5, wheelbase: 2.76, grip: 10, cornering: 11
-      };
-      playerCar.mesh.traverse((child) => {
-        if (child.isMesh && child.material && child.material.color && child.name && /body|shell|chassis|door|hood/i.test(child.name)) {
-          child.material.color.setHex(carColor);
-        }
-      });
-      propsDamage.repairCar();
-      controllerManager.setMode('car');
-      onSelectMode?.('car');
-      police.addHeat(v.isPolice ? 1.4 : 0.75);
-      showToast(v.isPolice ? 'POLICE CAR STOLEN! +★★' : 'VEHICLE STOLEN! +★', '#ff5a1a', 1900);
-      triggerHaptic(75, 220);
+      updateFlightUI();
+      showModeBar(5000);
+      stealBtn.hidden = true;
+      return;
     }
-    updateFlightUI();
-    showModeBar(5000);
+    if (target.type === 'ai_boat') {
+      const b = target.boat;
+      const isYacht = /YACHT/i.test(b.name || '');
+      const bx = b.x, bz = b.z, bh = b.mesh?.rotation?.y || 0;
+      beachRef?.takeAiBoat?.(b);
+      const boatEnt = controllerManager.entities.boat;
+      if (boatEnt) {
+        boatEnt.setCustomModel?.(isYacht ? 'yacht' : 'boat');
+        boatEnt.position.set(bx, beachRef?.waterY ?? -2.2, bz);
+        boatEnt.heading = bh;
+        boatEnt.speed = 0;
+        boatEnt.mesh.visible = true;
+        boatEnt.mesh.position.copy(boatEnt.position);
+        boatEnt.mesh.rotation.y = bh;
+      }
+      propsDamage.repairCar();
+      controllerManager.setMode('boat');
+      onSelectMode?.('boat');
+      showToast(isYacht ? '🛥️ BOARDED YACHT — READY!' : '🚤 BOARDED SPEEDBOAT — READY!', '#38bdf8', 1900);
+      updateFlightUI();
+      showModeBar(5000);
+      stealBtn.hidden = true;
+      return;
+    }
+    // Street car / bus / police cruiser -> play Punch & Pull-Out-Driver animation before entering!
+    const src = target.type === 'police' ? target.unit : target.vehicle;
+    const vx = src.x, vz = src.z, vyaw = target.type === 'police' ? (src.heading || 0) : (src.yaw || 0);
+    if (target.type === 'traffic') src.speed = 0;
+    else { src.vx = 0; src.vz = 0; }
+    const outX = -Math.cos(vyaw), outZ = Math.sin(vyaw);
+    const doorX = vx + outX * 1.45, doorZ = vz + outZ * 1.45;
+    pendingHijack = {
+      target, vx, vz, vyaw, outX, outZ, doorX, doorZ,
+      t: 0, punched: false, duration: 0.98
+    };
     stealBtn.hidden = true;
+    showToast('👊 PUNCHING & PULLING DRIVER OUT!', '#fb923c', 1100);
+    triggerHaptic(35, 170);
   });
 
   // Keyboard shortcuts for desktop testing too (F fire, G garage, Tab weapons, R fly)
@@ -942,62 +1033,62 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     if (!simulator.active) police.update(dt, elapsed);
     if (!skipSimStep) simulator.update(dt, elapsed);
 
-    // Animate Garage vehicle drop + player walking 2-3 steps to enter it!
-    if (pendingPickup && !simulator.active) {
-      const pk = pendingPickup;
-      pk.elapsed += dt;
-      // 1. Gravity drop onto the street with subtle bounce & haptic thud
-      if (!pk.landed) {
-        pk.vVel -= 26.0 * dt;
-        pk.vy += pk.vVel * dt;
-        if (pk.vy <= pk.vGroundY) {
-          pk.vy = pk.vGroundY;
-          if (!pk.bounced && Math.abs(pk.vVel) > 4.5) {
-            pk.bounced = true;
-            pk.vVel = -pk.vVel * 0.22;
-            cameraSystem.addShake(0.28);
-            triggerHaptic(90, 220);
-          } else {
-            pk.landed = true;
-            pk.vVel = 0;
-          }
-        }
-        pk.ent.position.y = pk.vy;
-        if (pk.ent.mesh) pk.ent.mesh.position.y = pk.vy;
-      }
-      // 2. Player walks 2-3 natural steps toward the dropped vehicle's door/seat
+    // Animate Punch & Pull-Out-Driver Hijack sequence!
+    if (pendingHijack && !simulator.active) {
+      const hj = pendingHijack;
+      hj.t += dt;
       const p = controllerManager.entities.person;
-      if (pk.elapsed >= pk.walkStartTimer) {
-        const dx = pk.vx - p.position.x;
-        const dz = pk.vz - p.position.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 1.35 && pk.elapsed < 3.0) {
-          const step = Math.min(dist, 3.2 * dt);
-          p.position.x += (dx / dist) * step;
-          p.position.z += (dz / dist) * step;
-          p.position.y = controllerManager.getGroundHeight(p.position.x, p.position.z, 'person');
-          p.heading = Math.atan2(dx, dz);
-          p.speed = 3.2;
-          p.mesh.position.copy(p.position);
-          p.mesh.rotation.y = p.heading;
-        } else if (pk.landed || pk.elapsed >= 2.2) {
-          // Enter the dropped vehicle smoothly!
-          if (pk.def.mode === 'cyclist' && pk.ent.riderCrowd) {
-            pk.ent.riderCrowd.meshes.forEach((m) => { m.visible = true; });
-            if (pk.ent.helmet) pk.ent.helmet.visible = true;
+      const gy = controllerManager.getGroundHeight(hj.doorX, hj.doorZ, 'person');
+      p.position.x += (hj.doorX - p.position.x) * Math.min(1, dt * 12);
+      p.position.z += (hj.doorZ - p.position.z) * Math.min(1, dt * 12);
+      p.position.y = gy;
+      p.heading = Math.atan2(hj.vx - p.position.x, hj.vz - p.position.z);
+      p.speed = 0;
+      if (p.mesh) { p.mesh.position.copy(p.position); p.mesh.rotation.y = p.heading; }
+      if (!hj.punched && hj.t >= 0.28) {
+        hj.punched = true;
+        destruction.spawnSparks(new THREE.Vector3(hj.doorX, gy + 1.15, hj.doorZ), new THREE.Vector3(hj.outX, 0.5, hj.outZ), 8, 0xfde047, 11);
+        cameraSystem.addShake(0.32);
+        triggerHaptic(110, 240);
+        const shirtCol = hj.target.type === 'police' || hj.target.vehicle?.isPolice ? 0x1e3a8a : hj.target.isBus ? 0x0284c7 : 0xef4444;
+        spawnEjectedDriver(hj.doorX, gy, hj.doorZ, hj.outX, hj.outZ, shirtCol);
+      }
+      if (hj.t >= 0.24 && hj.t <= 0.58 && p.mesh) {
+        const lunge = Math.sin(((hj.t - 0.24) / 0.34) * Math.PI) * 0.42;
+        p.mesh.position.x += Math.sin(p.heading) * lunge;
+        p.mesh.position.z += Math.cos(p.heading) * lunge;
+      }
+      if (hj.t >= hj.duration) {
+        finishHijack(hj);
+        pendingHijack = null;
+      }
+    }
+
+    // Update tumbling ejected drivers pulled out of stolen vehicles!
+    for (let i = ejectedDrivers.length - 1; i >= 0; i--) {
+      const dr = ejectedDrivers[i];
+      dr.life -= dt;
+      if (dr.life <= 0) {
+        dr.mesh.removeFromParent();
+        ejectedDrivers.splice(i, 1);
+        continue;
+      }
+      if (!dr.rested) {
+        dr.vy -= 18 * dt;
+        dr.mesh.position.x += dr.vx * dt;
+        dr.mesh.position.y += dr.vy * dt;
+        dr.mesh.position.z += dr.vz * dt;
+        dr.mesh.rotation.x += dr.rotX * dt;
+        dr.mesh.rotation.z += dr.rotZ * dt;
+        if (dr.mesh.position.y <= 0.25) {
+          dr.mesh.position.y = 0.25;
+          if (Math.abs(dr.vy) > 1.8) {
+            dr.vy = -dr.vy * 0.3;
+            dr.vx *= 0.5;
+            dr.vz *= 0.5;
+          } else {
+            dr.rested = true;
           }
-          pk.ent.position.y = pk.vGroundY;
-          controllerManager.applyGarageVehicle(pk.def, activeSuitStyle);
-          propsDamage.repairCar();
-          pk.ent.position.set(pk.vx, pk.def.mode === 'helicopter' ? Math.max(pk.vGroundY + 0.2, pk.vGroundY) : pk.vGroundY, pk.vz);
-          pk.ent.heading = pk.ent.heading || 0;
-          pk.ent.mesh?.position.copy(pk.ent.position);
-          onSelectMode?.(controllerManager.activeMode);
-          showModeBar(5000);
-          updateFlightUI();
-          showToast(`ENTERED ${pk.def.name.toUpperCase()}`, '#4ade80', 1800);
-          triggerHaptic(50, 200);
-          pendingPickup = null;
         }
       }
     }
