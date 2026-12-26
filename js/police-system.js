@@ -3,6 +3,8 @@
 import * as THREE from 'three/webgpu';
 import { GFX, triggerHaptic } from './device-profile.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { WATER_Y, getBeachGroundHeight } from './beach-and-water.js';
+import { ISLAND_BOUNDS, getIslandBoundsAtZ } from './city-config.js';
 
 export const ESCAPE_DIST_H = 180; // metres horizontally to lose police line of sight
 export const ESCAPE_DIST_V = 85;  // metres vertically (Iron Man / Helicopter!) to evade police
@@ -84,6 +86,85 @@ function createPoliceCarMesh() {
   return { group: g, redLight, blueLight, redMat, blueMat };
 }
 
+function isWaterPoint(x, z) {
+  if (getBeachGroundHeight(x, z) > WATER_Y + 0.15) return false;
+  if (z < ISLAND_BOUNDS.minZ + 10 || z > ISLAND_BOUNDS.maxZ - 10) return true;
+  const shore = getIslandBoundsAtZ(z);
+  return x < shore.westX - 1 || x > shore.eastX + 1;
+}
+
+// Cached NYPD Police Patrol Boat GLB (reuses ./models/boat.glb painted navy/white + siren bar + wake!)
+let policeBoatTemplate = null;
+let policeBoatLoading = false;
+function loadPoliceBoatGLB() {
+  if (policeBoatTemplate || policeBoatLoading) return;
+  policeBoatLoading = true;
+  new GLTFLoader().load('./models/boat.glb', (gltf) => {
+    const root = gltf.scene;
+    root.rotation.y = Math.PI; // boat.glb bow faces -Z -> flip so bow leads +Z!
+    root.updateMatrixWorld(true);
+    const rawBox = new THREE.Box3().setFromObject(root);
+    const rawSize = rawBox.getSize(new THREE.Vector3());
+    const scale = 8.4 / Math.max(rawSize.x, rawSize.z, 0.1);
+    root.scale.setScalar(scale);
+    root.updateMatrixWorld(true);
+    const sbox = new THREE.Box3().setFromObject(root);
+    const c = sbox.getCenter(new THREE.Vector3());
+    root.position.set(-c.x, -sbox.min.y, -c.z);
+    // Repaint boat hull in crisp NYPD Police Patrol navy/white/blue livery
+    root.traverse((o) => {
+      if (o.isMesh && o.material) {
+        const m = o.material.clone();
+        if (m.color) {
+          const lum = m.color.r * 0.3 + m.color.g * 0.59 + m.color.b * 0.11;
+          m.color.setHex(lum > 0.6 ? 0xe8f0f8 : lum > 0.25 ? 0x0f2d5e : 0x0a162a);
+        }
+        o.material = m;
+      }
+    });
+    const holder = new THREE.Group();
+    holder.add(root);
+    policeBoatTemplate = holder;
+    console.info('[police] Loaded & painted NYPD police patrol boat (boat.glb)');
+  }, undefined, (err) => console.warn('[police] boat GLB load failed:', err));
+}
+
+function createPoliceBoatMesh() {
+  const g = new THREE.Group();
+  const navyMat = new THREE.MeshStandardNodeMaterial({ color: 0x0b1f3f, roughness: 0.35, metalness: 0.45 });
+  const whiteMat = new THREE.MeshStandardNodeMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.2 });
+  const stripeMat = new THREE.MeshBasicNodeMaterial({ color: 0x2563eb });
+  const redMat = new THREE.MeshBasicNodeMaterial({ color: 0xff2233 });
+  const blueMat = new THREE.MeshBasicNodeMaterial({ color: 0x2288ff });
+
+  if (policeBoatTemplate) {
+    g.add(policeBoatTemplate.clone(true));
+  } else {
+    // Crisp instant fallback patrol boat hull while GLB loads
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, 7.8), navyMat);
+    hull.position.y = 0.45;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.66, 0.22, 6.8), stripeMat);
+    stripe.position.y = 0.72;
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 2.8), whiteMat);
+    cabin.position.set(0, 1.45, -0.35);
+    g.add(hull, stripe, cabin);
+  }
+  // Police roof bar + alternating red/blue siren beacons + radar mast!
+  const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 0.34), navyMat);
+  barBase.position.set(0, 2.15, -0.1);
+  const redLight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.36), redMat);
+  redLight.position.set(-0.42, 2.24, -0.1);
+  const blueLight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.36), blueMat);
+  blueLight.position.set(0.42, 2.24, -0.1);
+  // Bright white foam wake trailing behind stern!
+  const wakeGeo = new THREE.RingGeometry(1.3, 3.0, 14).rotateX(-Math.PI * 0.5);
+  const wakeMat = new THREE.MeshBasicNodeMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.55, depthWrite: false });
+  const wake = new THREE.Mesh(wakeGeo, wakeMat);
+  wake.position.set(0, 0.16, -4.4);
+  g.add(barBase, redLight, blueLight, wake);
+  return { group: g, redLight, blueLight, redMat, blueMat, wake };
+}
+
 function createPoliceDroneMesh() {
   const g = new THREE.Group();
   const bodyMat = new THREE.MeshStandardNodeMaterial({ color: 0x16202e, roughness: 0.35, metalness: 0.7 });
@@ -136,6 +217,7 @@ export class PoliceSystem {
     this.units = [];
     this.destroyedCount = 0;
     loadPoliceCarGLB();
+    loadPoliceBoatGLB();
   }
 
   addHeat(amount) {
@@ -200,15 +282,31 @@ export class PoliceSystem {
     }
   }
 
-  spawnUnit(playerPos, isAir = false) {
+  spawnUnit(playerPos, isAir = false, forceBoat = false) {
     if (this.units.length >= Math.min(GFX.maxPolice, 1 + this.stars)) return;
-    const angle = Math.random() * Math.PI * 2;
-    const dist = isAir ? 95 + Math.random() * 45 : 70 + Math.random() * 45;
-    const sx = playerPos.x + Math.sin(angle) * dist;
-    const sz = playerPos.z + Math.cos(angle) * dist;
-    const sy = isAir ? Math.max(38, playerPos.y + 14) : 0.2;
+    const playerInWater = forceBoat || this.controller.activeMode === 'boat' || !!this.controller.entities.person?.swimming || isWaterPoint(playerPos.x, playerPos.z);
+    const isBoat = !isAir && playerInWater;
 
-    const visual = isAir ? createPoliceDroneMesh() : createPoliceCarMesh();
+    // Pick a spawn point matching the unit domain (open water for boats, Manhattan land for cruisers!)
+    let sx = playerPos.x, sz = playerPos.z;
+    const baseDist = isAir ? 95 + Math.random() * 45 : isBoat ? 68 + Math.random() * 35 : 70 + Math.random() * 45;
+    let found = false;
+    for (let attempt = 0; attempt < 14; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const cx = playerPos.x + Math.sin(ang) * baseDist;
+      const cz = playerPos.z + Math.cos(ang) * baseDist;
+      if (isAir) { sx = cx; sz = cz; found = true; break; }
+      if (isBoat && isWaterPoint(cx, cz) && cx <= 2430) { sx = cx; sz = cz; found = true; break; }
+      if (!isBoat && !isWaterPoint(cx, cz) && getBeachGroundHeight(cx, cz) < -1000) { sx = cx; sz = cz; found = true; break; }
+    }
+    if (!found) {
+      const ang = Math.random() * Math.PI * 2;
+      sx = playerPos.x + Math.sin(ang) * (isBoat ? 42 : baseDist);
+      sz = playerPos.z + Math.cos(ang) * (isBoat ? 42 : baseDist);
+    }
+    const sy = isAir ? Math.max(38, playerPos.y + 14) : isBoat ? WATER_Y : 0.2;
+
+    const visual = isAir ? createPoliceDroneMesh() : isBoat ? createPoliceBoatMesh() : createPoliceCarMesh();
     visual.group.position.set(sx, sy, sz);
     this.group.add(visual.group);
 
@@ -216,20 +314,23 @@ export class PoliceSystem {
     this.units.push({
       alive: true,
       air: isAir,
+      boat: isBoat,
       mesh: visual.group,
       redLight: visual.redLight,
       blueLight: visual.blueLight,
       redMat: visual.redMat,
       blueMat: visual.blueMat,
       rotor: visual.rotor || null,
+      wake: visual.wake || null,
+      phase: Math.random() * Math.PI * 2,
       x: sx, y: sy, z: sz,
       vx: 0, vz: 0,
       heading: Math.atan2(playerPos.x - sx, playerPos.z - sz),
-      hp: isAir ? 130 : 95,
-      maxHp: isAir ? 130 : 95,
-      radius: isAir ? 3.2 : 2.6,
+      hp: isAir ? 130 : isBoat ? 120 : 95,
+      maxHp: isAir ? 130 : isBoat ? 120 : 95,
+      radius: isAir ? 3.2 : isBoat ? 4.2 : 2.6,
       orbitDir: idx % 2 === 0 ? 1 : -1,
-      orbitRadius: isAir ? 26 + (idx % 2) * 8 : 10.5 + (idx % 3) * 3.0,
+      orbitRadius: isAir ? 26 + (idx % 2) * 8 : isBoat ? 22 + (idx % 3) * 6 : 10.5 + (idx % 3) * 3.0,
       smokeTimer: 0,
       fireCooldown: 1.5 + Math.random() * 1.5,
       ramCooldown: 0,
@@ -332,6 +433,20 @@ export class PoliceSystem {
         const err = Math.max(-0.9, Math.min(0.9, (dH - u.orbitRadius) / 14));
         steerX = tx * 0.85 + rx * err;
         steerZ = tz * 0.85 + rz * err;
+      } else if (u.boat) {
+        // NYPD Police Patrol Boats smoothly REVOLVE across open river/sea water around the player!
+        const err = Math.max(-0.85, Math.min(0.85, (dH - u.orbitRadius) / 12));
+        steerX = tx * 0.92 + rx * err;
+        steerZ = tz * 0.92 + rz * err;
+        speedMul = 0.86;
+        // Turn cleanly away from Manhattan land or Beach/Far Island shoreline so boats stay in water!
+        const aheadX = u.x + Math.sin(Math.atan2(steerX, steerZ)) * 12;
+        const aheadZ = u.z + Math.cos(Math.atan2(steerX, steerZ)) * 12;
+        if (!isWaterPoint(aheadX, aheadZ) || aheadX > 2430) {
+          u.orbitDir = -dirSign;
+          steerX = -tx;
+          steerZ = -tz;
+        }
       } else if (wantRamPass) {
         // Aggressive ramming intercept pass toward player vehicle!
         steerX = rx;
@@ -365,7 +480,7 @@ export class PoliceSystem {
       // SMART OBSTACLE & WALL AVOIDANCE for ground police cruisers!
       // 1. Cast predictive look-ahead whiskers so police turn AWAY before ever touching buildings/walls
       // 2. Flip orbit direction cleanly if the current circle leads toward a wall or tight sidewalk gap!
-      if (!u.air) {
+      if (!u.air && !u.boat) {
         const feelDist = 8.5;
         const fx = Math.sin(targetHeading), fz = Math.cos(targetHeading);
         if (isBlockedByWall(u.x + fx * feelDist, u.z + fz * feelDist, 3.3) || isBlockedByWall(u.x + fx * 4.5, u.z + fz * 4.5, 3.1)) {
@@ -425,7 +540,33 @@ export class PoliceSystem {
       if (u.air) {
         const targetY = Math.max(24, playerPos.y + 8);
         u.y += (targetY - u.y) * Math.min(1, dt * 2.0);
+        u.mesh.position.set(u.x, u.y, u.z);
+        u.mesh.rotation.set(0, u.heading, 0);
+      } else if (u.boat) {
+        // Keep patrol boat strictly in river/sea water (never riding over land or Beach/Far Island sand!)
+        if (!isWaterPoint(u.x, u.z) || u.x > 2430) {
+          u.x -= u.vx * dt;
+          u.z -= u.vz * dt;
+          u.vx = -u.vx * 0.4;
+          u.vz = -u.vz * 0.4;
+          u.orbitDir = -dirSign;
+        }
+        u.y = WATER_Y - 0.04 + Math.sin(elapsed * 2.6 + (u.phase || 0)) * 0.14;
+        if (u.wake) {
+          const pulse = 0.88 + Math.sin(elapsed * 7 + (u.phase || 0)) * 0.18;
+          u.wake.scale.set(pulse, 1, pulse * 1.15);
+        }
+        u.mesh.position.set(u.x, u.y, u.z);
+        u.mesh.rotation.set(Math.sin(elapsed * 1.9 + (u.phase || 0)) * 0.03, u.heading, dirSign * -0.06);
       } else {
+        // Never allow ground police cars to drive out onto river water — replace immediately with a Police Boat!
+        if (isWaterPoint(u.x, u.z)) {
+          u.mesh.removeFromParent();
+          u.alive = false;
+          this.units.splice(i, 1);
+          this.spawnUnit(playerPos, false, true);
+          continue;
+        }
         // Hard 3.2m building clearance push-out + velocity wall-sliding (ZERO wall clipping!)
         const pad = 3.2;
         const near = this.controller.nearColliders(u.x, u.z, pad + 3.0);
@@ -460,10 +601,9 @@ export class PoliceSystem {
           }
         }
         u.y = 0.05;
+        u.mesh.position.set(u.x, u.y, u.z);
+        u.mesh.rotation.y = u.heading;
       }
-
-      u.mesh.position.set(u.x, u.y, u.z);
-      u.mesh.rotation.y = u.heading;
 
       // REAL Police Car <-> Player Vehicle Crash / Ramming Physics!
       u.ramCooldown = Math.max(0, (u.ramCooldown || 0) - dt);

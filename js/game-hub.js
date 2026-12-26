@@ -565,10 +565,10 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     checkTraffic(trafficSystem?.cars, false);
     checkTraffic(trafficSystem?.buses, true);
 
-    // 3. Check active Police Cruisers (not airborne drones)
+    // 3. Check active Police Cruisers (not airborne drones or water patrol boats)
     for (let i = 0; i < police.units.length; i++) {
       const u = police.units[i];
-      if (!u.alive || u.air) continue;
+      if (!u.alive || u.air || u.boat) continue;
       const d = Math.hypot(u.x - p.x, u.z - p.z);
       if (d < 8.5 && d < bestD + 1.5) {
         bestD = d;
