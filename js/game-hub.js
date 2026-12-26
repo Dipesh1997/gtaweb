@@ -1274,7 +1274,10 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       });
       if (police.stars > 0) {
         escapeBar.classList.add('show');
-        if (police.isEscaping) {
+        if (!police.policeDispatched && police.dispatchTimer > 0) {
+          escapeBar.classList.remove('safe');
+          escapeBar.textContent = `🚓 POLICE ARRIVING IN ${police.dispatchTimer.toFixed(1)}s`;
+        } else if (police.isEscaping) {
           const needTime = 4.8 + (police.stars - 1) * 0.65;
           const rem = Math.max(0, needTime - police.evadeTimer).toFixed(1);
           escapeBar.classList.add('safe');

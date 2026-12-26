@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export const ESCAPE_DIST_H = 180; // metres horizontally to lose police line of sight
 export const ESCAPE_DIST_V = 85;  // metres vertically (Iron Man / Helicopter!) to evade police
 export const ESCAPE_TIME_BASE = 4.8; // seconds safe before Wanted clears
+export const POLICE_DISPATCH_DELAY = 10.0; // seconds after crime before police arrive to arrest!
 export const TACKLE_DIST_H = 18;  // metres horizontally where police begin tackling / pinning
 export const TACKLE_DIST_V = 10;  // metres vertically
 export const TACKLE_STRUGGLE_DURATION = 30.0; // full 30 seconds of struggle even with no movement before BUSTED / WASTED!
@@ -122,6 +123,8 @@ export class PoliceSystem {
     this.nearestDistH = Infinity;
     this.nearestDistV = Infinity;
     this.spawnCooldown = 1.5;
+    this.dispatchTimer = 0;
+    this.policeDispatched = false;
     this.playerHp = 100;
     this.maxPlayerHp = 100;
     this.isTackling = false;
@@ -136,12 +139,17 @@ export class PoliceSystem {
   }
 
   addHeat(amount) {
+    const wasClean = this.stars === 0;
     this.heat = Math.min(5.2, this.heat + amount);
     const nextStars = Math.min(5, Math.floor(this.heat + 0.35));
     if (nextStars > this.stars) {
       this.stars = nextStars;
       this.evadeTimer = 0;
       this.isEscaping = false;
+      if (wasClean && this.units.length === 0) {
+        this.policeDispatched = false;
+        this.dispatchTimer = POLICE_DISPATCH_DELAY;
+      }
     } else if (this.stars > 0 && amount >= 0.4) {
       this.evadeTimer = Math.max(0, this.evadeTimer - 1.5);
     }
@@ -152,6 +160,8 @@ export class PoliceSystem {
     this.heat = 0;
     this.stars = 0;
     this.evadeTimer = 0;
+    this.dispatchTimer = 0;
+    this.policeDispatched = false;
     this.isEscaping = false;
     this.isTackling = false;
     this.struggleTimer = 0;
@@ -247,6 +257,21 @@ export class PoliceSystem {
       this.struggleRemaining = TACKLE_STRUGGLE_DURATION;
       this.evadeTimer = 0;
       return;
+    }
+
+    // Wait 10 seconds after the crime before dispatching police units to arrest!
+    if (!this.policeDispatched) {
+      this.dispatchTimer = Math.max(0, this.dispatchTimer - dt);
+      this.isEscaping = false;
+      this.evadeTimer = 0;
+      this.nearestDistH = Infinity;
+      this.nearestDistV = Infinity;
+      if (this.dispatchTimer <= 0) {
+        this.policeDispatched = true;
+        this.spawnCooldown = 0;
+      } else {
+        return;
+      }
     }
 
     // Spawn units up to wanted cap
