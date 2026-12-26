@@ -1115,11 +1115,13 @@ class ThirdPersonControllerManager {
     const beachH = getBeachGroundHeight(nx, nz);
     const shore = getIslandBoundsAtZ(nz);
     const onManhattan = nx > shore.westX + 4 && nx < shore.eastX - 4 && nz > ISLAND_BOUNDS.minZ + 30 && nz < ISLAND_BOUNDS.maxZ;
-    if (beachH < WATER_Y + 0.25 && !onManhattan) {
-      b.position.x = Math.max(-6000, Math.min(6000, nx));
-      b.position.z = Math.max(-6000, Math.min(6000, nz));
+    const inBounds = nx >= (shore.westX - 170) && nx <= 2445 && nz >= (ISLAND_BOUNDS.minZ + 120) && nz <= (ISLAND_BOUNDS.maxZ - 80);
+    if (inBounds && beachH < WATER_Y + 0.25 && !onManhattan) {
+      b.position.x = nx;
+      b.position.z = nz;
     } else {
-      b.speed *= 0.25;
+      // Stop forward movement cleanly at land or outer constructed-map edge (never go under outer meshes!)
+      b.speed = Math.min(0, b.speed * 0.2);
     }
     b.position.y = WATER_Y - 0.05 + Math.sin(elapsed * 2.4) * 0.12;
     // Realistic wave pitch & banking roll on turns!
@@ -1494,24 +1496,42 @@ class ThirdPersonControllerManager {
   }
 
   resolveHorizontalCollision(pos, radius, carEntity = null, entity = carEntity) {
-    // The detailed island (the helicopter may roam out over the harbour & the boroughs)
+    // Keep EVERY mode cleanly inside the constructed Manhattan + river + Beach/Far Island map
+    // (stops forward movement at outer map edges so players can never walk/swim underneath void/outer land!)
     const mode = entity?.type || this.activeMode;
     const heli = mode === 'helicopter' || (mode === 'ironman' && entity?.flying);
     const waterRoam = heli || mode === 'person' || mode === 'boat';
-    const m = waterRoam ? 6000 : 0;
-    pos.x = Math.max(ISLAND_BOUNDS.minX - m, Math.min(ISLAND_BOUNDS.maxX + m, pos.x));
-    pos.z = Math.max(ISLAND_BOUNDS.minZ + (waterRoam ? -6000 : 30), Math.min(ISLAND_BOUNDS.maxZ + m, pos.z));
-    if (!waterRoam && getIslandBoundsAtZ) {
-      const shore = getIslandBoundsAtZ(pos.z);
+
+    const minZ = ISLAND_BOUNDS.minZ + (heli ? 80 : 120);
+    const maxZ = ISLAND_BOUNDS.maxZ - 80;
+    let hitEdge = false;
+    if (pos.z < minZ) { pos.z = minZ; hitEdge = true; }
+    else if (pos.z > maxZ) { pos.z = maxZ; hitEdge = true; }
+
+    const shore = getIslandBoundsAtZ ? getIslandBoundsAtZ(pos.z) : null;
+    if (heli) {
+      const minAirX = (shore ? shore.westX - 350 : ISLAND_BOUNDS.minX - 350);
+      const maxAirX = 2750;
+      if (pos.x < minAirX) { pos.x = minAirX; hitEdge = true; }
+      else if (pos.x > maxAirX) { pos.x = maxAirX; hitEdge = true; }
+    } else if (waterRoam) {
+      // Allow swimming & boating across Hudson River (up to 170m west) & East River (up to 2445m east, enclosing Beach & Far Island!)
+      const minWaterX = shore ? shore.westX - 170 : ISLAND_BOUNDS.minX - 170;
+      const maxWaterX = 2445; // strictly stops before Brooklyn decorative land mesh (x=2484)
+      if (pos.x < minWaterX) { pos.x = minWaterX; hitEdge = true; }
+      else if (pos.x > maxWaterX) { pos.x = maxWaterX; hitEdge = true; }
+    } else if (shore) {
       const minShoreX = shore.westX + 8.0;
       const maxShoreX = shore.eastX - 8.0;
-      if (pos.x < minShoreX) {
-        pos.x = minShoreX;
-        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
-      } else if (pos.x > maxShoreX) {
-        pos.x = maxShoreX;
-        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
-      }
+      if (pos.x < minShoreX) { pos.x = minShoreX; hitEdge = true; }
+      else if (pos.x > maxShoreX) { pos.x = maxShoreX; hitEdge = true; }
+    }
+    if (hitEdge && entity) {
+      // Immediately halt forward drift when pushing against the outer edge of the constructed world!
+      if (typeof entity.speed === 'number' && entity.speed > 0) entity.speed = 0;
+      if (carEntity && carEntity.speed) carEntity.speed *= 0.25;
+      if (entity.vx !== undefined) entity.vx = 0;
+      if (entity.vz !== undefined) entity.vz = 0;
     }
 
     const body = collisionBody(mode, radius, carEntity ? carEntity.heading : 0);
