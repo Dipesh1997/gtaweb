@@ -112,13 +112,14 @@ function driveSpeed(speed, throttle, dt, drive) {
 // Walking surface for the player's pedestrian (its rig samples it around its feet)
 const personGround = (controllers, x, z) => controllers.getPersonSupportY(x, z);
 
-function collisionBody(mode, radius, heading, margin = 0) {
+function collisionBody(mode, radius, heading, margin = 0, canVault = false) {
   const car = mode === 'car';
   const sin = Math.sin(heading), cos = Math.cos(heading);
   const hx = 0.86 + margin, hz = 2.18 + margin;
   return {
     car, sin, cos, hx, hz, radius: radius + margin,
     roofWalk: mode === 'person',
+    canVault,
     extX: car ? Math.abs(cos) * hx + Math.abs(sin) * hz : radius + margin,
     extZ: car ? Math.abs(sin) * hx + Math.abs(cos) * hz : radius + margin,
     bottom: mode === 'helicopter' ? -0.25 : 0,
@@ -130,6 +131,8 @@ function collisionBody(mode, radius, heading, margin = 0) {
 // Walking/cycling/flying use circles; cars use oriented rectangles.
 function buildingContact(c, x, y, z, body, contact) {
   if (c._destroyed) return false;
+  // Let jumping players vault cleanly over waterfront railings, pier rails, fences & low barriers (<= 3.0m)!
+  if (body.canVault && (c.maxY ?? 0) <= 3.0) return false;
   const topForgive = body.roofWalk ? 0.38 : 0;
   if (y + body.bottom >= c.maxY - topForgive || y + body.top <= (c.minY ?? 0)) return false;
   if (x + body.extX <= c.minX || x - body.extX >= c.maxX || z + body.extZ <= c.minZ || z - body.extZ >= c.maxZ) return false;
@@ -1534,7 +1537,8 @@ class ThirdPersonControllerManager {
       if (entity.vz !== undefined) entity.vz = 0;
     }
 
-    const body = collisionBody(mode, radius, carEntity ? carEntity.heading : 0);
+    const canVault = mode === 'person' && !!(entity?.jumping || entity?.jumpPrep > 0 || (entity?.verticalVel || 0) > 0.25 || this.keys?.up);
+    const body = collisionBody(mode, radius, carEntity ? carEntity.heading : 0, 0, canVault);
     const { sin: sinH, cos: cosH, extX, extZ } = body;
     const contact = this._buildingContact ??= { nx: 0, nz: 0, depth: 0 };
 
@@ -1612,9 +1616,7 @@ class ThirdPersonControllerManager {
 
     const p = this.entities.person;
     if (p) {
-      const dx = focus ? p.position.x - focus.x : 0;
-      const dz = focus ? p.position.z - focus.z : 0;
-      if (this.activeMode === 'person' || dx * dx + dz * dz <= maxDistSq) {
+      if (this.activeMode === 'person') {
         p._charHidden = false;
         if (p.mesh) p.mesh.visible = true;
         const groundY = this.getPersonSupportY(p.position.x, p.position.z);
@@ -1638,14 +1640,13 @@ class ThirdPersonControllerManager {
         p.crowd.begin();
         p.crowd.add(p.rig, 0);
         p.crowd.end();
-      } else if (!p._charHidden) {
+      } else {
+        // Hide pedestrian completely while driving/riding/flying/boating (no phantom walker beside Garage vehicles!)
+        if (p.mesh) p.mesh.visible = false;
+        p._charHidden = true;
         p.rig.placed = false;
         p.crowd.begin();
         p.crowd.end();
-        if (p.crowd.updates > 2) {
-          if (p.mesh) p.mesh.visible = false;
-          p._charHidden = true;
-        }
       }
     }
 
@@ -1752,21 +1753,20 @@ class ThirdPersonControllerManager {
     if (this.activeMode === 'person') {
       this.updatePerson(dt, elapsed);
     } else {
-      // Keep the sidewalk pedestrian walking naturally on the ground when not actively controlled
+      // Keep player hidden inside their active vehicle (no phantom walking pedestrian alongside dropped vehicles!)
       const p = this.entities.person;
-      const walkSpeed = 1.48;
-      p.prevX = p.position.x;
-      p.prevZ = p.position.z;
-      p.speed = walkSpeed;
-      p.jumping = false;
-      p.jumpPrep = 0;
-      p.verticalVel = 0;
-      p.position.x += Math.sin(p.heading) * walkSpeed * dt;
-      p.position.z += Math.cos(p.heading) * walkSpeed * dt;
-      this.resolveHorizontalCollision(p.position, 0.48, null, p);
-      p.position.y = this.getGroundHeight(p.position.x, p.position.z, 'person');
-      if (p.position.z < -340) p.heading = 0;
-      else if (p.position.z > 340) p.heading = Math.PI;
+      const act = this.getActiveEntity();
+      if (p) {
+        p.speed = 0;
+        p.jumping = false;
+        p.jumpPrep = 0;
+        p.verticalVel = 0;
+        if (act) {
+          p.position.copy(act.position);
+          p.heading = act.heading;
+        }
+        if (p.mesh) p.mesh.visible = false;
+      }
     }
 
     if (this.activeMode === 'car') {
@@ -1875,7 +1875,7 @@ class ThirdPersonControllerManager {
       p.position.y += (effectiveGround - p.position.y) * (1 - Math.exp(-dt * 18));
       if (Math.abs(effectiveGround - p.position.y) < 1e-3) p.position.y = effectiveGround;
       if (p.jumpPrep === 0) {
-        p.verticalVel = 5.2;
+        p.verticalVel = 7.4; // strong enough to vault cleanly over waterfront railings & fences!
         p.jumping = true;
       }
     }
