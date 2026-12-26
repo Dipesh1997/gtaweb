@@ -11,7 +11,7 @@ export const SIM_DURATION = 60.0;
 const CHAPTERS = [
   { start: 0, end: 9, label: '🚶 Walking · 5th Ave' },
   { start: 9, end: 16, label: '🏎️ Apex V12 · Right Turn on E 39th' },
-  { start: 16, end: 23, label: '🚗 Street Sedan · Left Turn on Madison' },
+  { start: 16, end: 23, label: '🚌 NYC Blue & Gold Bus · Top-Side Turn' },
   { start: 23, end: 31, label: '🏍️ Super Moto · Left Turn on E 40th' },
   { start: 31, end: 35.5, label: '🤖 Iron Man Mk 85 · Sky Flight' },
   { start: 35.5, end: 40, label: '🦾 Iron Man Stealth · Boost Run' },
@@ -270,7 +270,8 @@ export class CitySimulator {
       cm.applyGarageVehicle(this._veh('lambo'));
       this.onSelectMode?.('car');
     } else if (idx === 2) {
-      cm.applyGarageVehicle(this._veh('sedan'));
+      cm.entities.car.setCustomModel?.('nyc-bus');
+      cm.entities.car.label = 'NYC MTA Bus';
       this.onSelectMode?.('car');
     } else if (idx === 3) {
       cm.applyGarageVehicle(this._veh('moto'));
@@ -350,13 +351,13 @@ export class CitySimulator {
       this._clearSimCorridor(pt.x, pt.z, pt.heading, dt);
       this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.6, 3.8, 0.85, t * 0.55, 0.18, 1.8, false, dt);
     } else if (cIdx === 2) {
-      // 16–23s: Street Sedan (sedan-car.glb) smooth LEFT turn E 39th St -> Madison Ave with spinning wheels & crash avoidance!
+      // 16–23s: Real blue-and-yellow MTA NYC Bus top-side scene showing ENTIRE 12m bus clearly turning onto Madison Ave!
       const u = (t - 16) / 7;
       const pt = ROUTE_CAR2(u);
       const gy = cm.getGroundHeight(pt.x, pt.z, 'car');
-      this._driveEntity(cm.entities.car, pt.x, gy, pt.z, pt.heading, 18);
+      this._driveEntity(cm.entities.car, pt.x, gy, pt.z, pt.heading, 15);
       this._clearSimCorridor(pt.x, pt.z, pt.heading, dt);
-      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 7.8, 4.0, 0.95, t * 0.55, 0.18, 1.8, false, dt);
+      this._setTopSideCam(pt.x, gy, pt.z, pt.heading, 18.0, 10.5, 1.5, t * 0.4, 0.14, 0.4, false, dt);
     } else if (cIdx === 3) {
       // 23–31s: Super Moto (motorcycle.glb) smooth LEFT turn Madison Ave -> E 40th St with crash avoidance!
       const u = (t - 23) / 8;

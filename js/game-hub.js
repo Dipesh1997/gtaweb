@@ -1056,32 +1056,31 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     if (!simulator.active) police.update(dt, elapsed);
     if (!skipSimStep) simulator.update(dt, elapsed);
 
-    // Animate Punch & Pull-Out-Driver Hijack sequence!
+    // Animate real Hand-Punch & Pull-Out-Driver Hijack sequence (zero spark bubbles!)
     if (pendingHijack && !simulator.active) {
       const hj = pendingHijack;
       hj.t += dt;
       const p = controllerManager.entities.person;
       const gy = controllerManager.getGroundHeight(hj.doorX, hj.doorZ, 'person');
-      p.position.x += (hj.doorX - p.position.x) * Math.min(1, dt * 12);
-      p.position.z += (hj.doorZ - p.position.z) * Math.min(1, dt * 12);
+      const prog = Math.min(1, hj.t / hj.duration);
+      p.position.x += (hj.doorX - p.position.x) * Math.min(1, dt * 14);
+      p.position.z += (hj.doorZ - p.position.z) * Math.min(1, dt * 14);
       p.position.y = gy;
       p.heading = Math.atan2(hj.vx - p.position.x, hj.vz - p.position.z);
       p.speed = 0;
+      p.punching = true;
+      p.punchPhase = prog;
       if (p.mesh) { p.mesh.position.copy(p.position); p.mesh.rotation.y = p.heading; }
-      if (!hj.punched && hj.t >= 0.28) {
+      if (!hj.punched && prog >= 0.44) {
         hj.punched = true;
-        destruction.spawnSparks(new THREE.Vector3(hj.doorX, gy + 1.15, hj.doorZ), new THREE.Vector3(hj.outX, 0.5, hj.outZ), 8, 0xfde047, 11);
-        cameraSystem.addShake(0.32);
-        triggerHaptic(110, 240);
+        cameraSystem.addShake(0.28);
+        triggerHaptic(105, 235);
         const shirtCol = hj.target.type === 'police' || hj.target.vehicle?.isPolice ? 0x1e3a8a : hj.target.isBus ? 0x0284c7 : 0xef4444;
         spawnEjectedDriver(hj.doorX, gy, hj.doorZ, hj.outX, hj.outZ, shirtCol);
       }
-      if (hj.t >= 0.24 && hj.t <= 0.58 && p.mesh) {
-        const lunge = Math.sin(((hj.t - 0.24) / 0.34) * Math.PI) * 0.42;
-        p.mesh.position.x += Math.sin(p.heading) * lunge;
-        p.mesh.position.z += Math.cos(p.heading) * lunge;
-      }
       if (hj.t >= hj.duration) {
+        p.punching = false;
+        p.punchPhase = 0;
         finishHijack(hj);
         pendingHijack = null;
       }

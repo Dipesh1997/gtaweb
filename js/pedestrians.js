@@ -2708,6 +2708,101 @@ class PersonRig {
       this.writeFoot(i, ankle, _qa.copy(_qRoot).multiply(qX(_q, 0.45 + kick * 0.5)), 0);
     }
   }
+
+  /**
+   * Articulated hand-punch & driver-pull hijack pose (progress 0..1):
+   * 0.00..0.28 wind-up right fist back | 0.28..0.52 snap straight right cross punch |
+   * 0.52..0.78 left hand grab & yank door/driver out | 0.78..1.00 recover stance
+   */
+  punch(x, y, z, yaw, progress = 0) {
+    const s = this.s;
+    const t = Math.max(0, Math.min(1, progress));
+    this.gait = 0;
+    this.run = 0;
+    this.yaw = yaw;
+    qY(_qRoot, yaw);
+
+    // Subtle boxer torso twist & forward weight lean on the punch!
+    let twist = 0;
+    let lean = 0.08;
+    let rFwd = 0.18, rOut = 0.22, rUp = -0.02;
+    let lFwd = 0.24, lOut = 0.22, lUp = 0.06;
+
+    if (t < 0.28) {
+      const u = t / 0.28;
+      const e = u * u * (3 - 2 * u);
+      twist = -0.45 * e;
+      lean = 0.08 - 0.04 * e;
+      rFwd = 0.18 - 0.34 * e; // pull right fist back
+      rOut = 0.22 + 0.12 * e;
+      rUp = -0.02 + 0.08 * e;
+      lFwd = 0.24 + 0.08 * e; // guard up
+      lUp = 0.06 + 0.06 * e;
+    } else if (t < 0.52) {
+      const u = (t - 0.28) / 0.24;
+      const snap = Math.sin(u * Math.PI);
+      const extend = Math.pow(snap, 0.55);
+      twist = -0.45 + 0.92 * extend;
+      lean = 0.06 + 0.22 * extend;
+      rFwd = -0.16 + 0.82 * extend; // snap right punch STRAIGHT forward!
+      rOut = 0.34 - 0.24 * extend;
+      rUp = 0.06 + 0.05 * extend;
+      lFwd = 0.32 - 0.22 * extend;
+      lUp = 0.12 - 0.08 * extend;
+    } else if (t < 0.78) {
+      const u = (t - 0.52) / 0.26;
+      const yank = Math.sin(u * Math.PI);
+      twist = 0.38 - 0.82 * u;
+      lean = 0.16 * (1 - u * 0.6);
+      lFwd = 0.10 + 0.58 * yank; // left hand shoots out to grab & yank driver out!
+      lOut = 0.22 + 0.18 * yank;
+      lUp = 0.04 + 0.06 * yank;
+      rFwd = 0.26 - 0.32 * u;
+      rOut = 0.22;
+    } else {
+      const u = (t - 0.78) / 0.22;
+      twist = -0.44 * (1 - u);
+      lean = 0.08 * (1 - u);
+      rFwd = 0.12 * (1 - u);
+      lFwd = 0.14 * (1 - u);
+    }
+
+    qX(_qPelvis, lean * 0.45).premultiply(_qRoot);
+    _pelvis.set(x, y + (PELVIS_Y - 0.03) * s, z);
+    this.writeBone(BONE.PELVIS, _qPelvis, _pelvis);
+    _qChest.copy(_qPelvis).multiply(qY(_q, twist)).multiply(qX(_q, lean * 0.65));
+    this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
+    _qa.copy(_qRoot).multiply(qX(_q, -0.04));
+    this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, _v);
+    this.writeBone(BONE.HEAD, _qa, _v);
+    this.headPosition = (this.headPosition || new THREE.Vector3()).copy(_v);
+    this.headQuaternion = (this.headQuaternion || new THREE.Quaternion()).copy(_qa);
+
+    _fwd.set(0, 0, 1).applyQuaternion(_qRoot);
+    // Right arm = index 1 (SIDES[1] = -1), Left arm = index 0 (SIDES[0] = +1)
+    const arms = [
+      { i: 0, side: SIDES[0], fx: lFwd, ox: lOut, uy: lUp },
+      { i: 1, side: SIDES[1], fx: rFwd, ox: rOut, uy: rUp }
+    ];
+    for (const a of arms) {
+      this.jointFrom(BONE.CHEST, LIMB.upperArm[a.i], _qChest, _chest, _shoulder);
+      _target.set(a.side * a.ox, a.uy, a.fx).applyQuaternion(_qRoot).add(_shoulder);
+      _pole.set(a.side * 0.85, -0.15, -0.35).applyQuaternion(_qRoot);
+      this.limb(LIMB.upperArm[a.i], LIMB.forearm[a.i], _shoulder, _target, UPPER_ARM * s, FOREARM * s, _pole, _fwd, a.side * ARM_BIND_ABDUCTION);
+    }
+
+    // Planted fighting stance feet on ground!
+    const footSpecs = [
+      { i: 0, side: SIDES[0], zOff: 0.14 },
+      { i: 1, side: SIDES[1], zOff: -0.16 }
+    ];
+    for (const fs of footSpecs) {
+      this.jointFrom(BONE.PELVIS, LIMB.thigh[fs.i], _qPelvis, _pelvis, _hip);
+      _target.set(fs.side * 0.16, y + ANKLE_H * s - _hip.y, fs.zOff).applyQuaternion(_qRoot).add(_hip);
+      const ankle = this.solveLeg(fs.i, _hip, _target, yaw);
+      this.writeFoot(fs.i, ankle, _qRoot, 0);
+    }
+  }
 }
 
 

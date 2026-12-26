@@ -18,6 +18,13 @@ import {
   createLoftedCarMaterial
 } from './cars.js';
 import {
+  BUS_SPEC,
+  buildLoftedBusBodyGeometry,
+  buildBusWheelGeo,
+  createBusWheelMaterial,
+  createLoftedBusMaterial
+} from './bus.js';
+import {
   buildHelicopterBodyGeometry,
   buildHelicopterMainRotorGeometry,
   buildHelicopterTailRotorGeometry,
@@ -773,41 +780,31 @@ class ThirdPersonControllerManager {
     loadCarSlot('sports-car', './models/sports-car.glb', 4.6);
     loadCarSlot('sedan-car', './models/sedan-car.glb', 4.5);
     loadCarSlot('police-car', './models/police-car.glb', 4.5);
-    // Real NYC Bus slot so hijacking any street bus lets you drive an actual MTA-style bus!
+    // Real sculpted blue-and-yellow MTA NYC Bus slot (exact same asset as traffic buses!)
     const busHolder = new THREE.Group();
     busHolder.name = 'CustomCar_nyc-bus';
     busHolder.visible = false;
-    const busBodyMat = new THREE.MeshStandardNodeMaterial({ color: 0x0f4c9a, roughness: 0.38, metalness: 0.25 });
-    const busWhiteMat = new THREE.MeshStandardNodeMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.15 });
-    const busGlassMat = new THREE.MeshStandardNodeMaterial({ color: 0x162230, roughness: 0.14, metalness: 0.78 });
-    const busBody = new THREE.Mesh(new THREE.BoxGeometry(2.55, 2.25, 10.6), busWhiteMat);
-    busBody.position.y = 1.68;
-    const busStripe = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.72, 10.66), busBodyMat);
-    busStripe.position.y = 0.92;
-    const busWin = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.85, 9.8), busGlassMat);
-    busWin.position.y = 2.08;
-    const busRoof = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.22, 6.4), busBodyMat);
-    busRoof.position.y = 2.92;
-    const busTailMat = new THREE.MeshBasicNodeMaterial({ color: 0xff2222 });
-    const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.08), busTailMat);
-    tailL.position.set(-0.92, 0.95, -5.32);
-    const tailR = tailL.clone();
-    tailR.position.x = 0.92;
-    const busRearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, 0.22), new THREE.MeshStandardNodeMaterial({ color: 0x1e293b, roughness: 0.7 }));
-    busRearBumper.position.set(0, 0.42, -5.32);
-    const busFrontBumper = busRearBumper.clone();
-    busFrontBumper.position.z = 5.32;
-    busHolder.add(busBody, busStripe, busWin, busRoof, tailL, tailR, busRearBumper, busFrontBumper);
-    const busWheelGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.34, 12);
-    busWheelGeo.rotateZ(Math.PI * 0.5);
-    const busTireMat = new THREE.MeshStandardNodeMaterial({ color: 0x181a1f, roughness: 0.88 });
+    const busGeo = buildLoftedBusBodyGeometry().clone();
+    const vCount = busGeo.attributes.position.count;
+    const bStateArr = new Float32Array(vCount * 4);
+    for (let k = 0; k < vCount; k++) bStateArr[k * 4 + 3] = 1.0; // slot 0 = MTA Blue & Yellow/Gold livery!
+    busGeo.setAttribute('busState', new THREE.BufferAttribute(bStateArr, 4));
+    const busBodyMesh = new THREE.Mesh(busGeo, createLoftedBusMaterial());
+    busBodyMesh.castShadow = true;
+    busBodyMesh.receiveShadow = true;
+    busHolder.add(busBodyMesh);
+    const busWheelMat = createBusWheelMaterial();
+    const busWheelGeoL = buildBusWheelGeo(-1);
+    const busWheelGeoR = buildBusWheelGeo(1);
     const busWheelPivots = [];
-    for (const [wx, wz] of [[-1.18, 3.2], [1.18, 3.2], [-1.18, -3.2], [1.18, -3.2]]) {
-      const p = new THREE.Group();
-      p.position.set(wx, 0.48, wz);
-      p.add(new THREE.Mesh(busWheelGeo, busTireMat));
-      busHolder.add(p);
-      busWheelPivots.push({ pivot: p, radius: 0.48, isFront: wz > 0 });
+    for (const [side, wz] of [[-1, BUS_SPEC.wheelZ], [1, BUS_SPEC.wheelZ], [-1, -BUS_SPEC.wheelZ], [1, -BUS_SPEC.wheelZ]]) {
+      const pv = new THREE.Group();
+      pv.position.set(side * BUS_SPEC.wheelX, BUS_SPEC.wheelRadius, wz);
+      const tire = new THREE.Mesh(side < 0 ? busWheelGeoL : busWheelGeoR, busWheelMat);
+      tire.castShadow = true;
+      pv.add(tire);
+      busHolder.add(pv);
+      busWheelPivots.push({ pivot: tire, radius: BUS_SPEC.wheelRadius, isFront: wz > 0, steerPivot: pv });
     }
     chassisPivot.add(busHolder);
     customCarSlots.set('nyc-bus', busHolder);
@@ -1611,6 +1608,9 @@ class ThirdPersonControllerManager {
         if (p.swimming) {
           if (p.shadow) p.shadow.visible = false;
           p.rig.swim(p.position.x, p.position.y, p.position.z, p.heading, p.swimPhase || 0, Math.abs(p.speed) > 0.35);
+        } else if (p.punching) {
+          if (p.shadow) p.shadow.visible = true;
+          p.rig.punch(p.position.x, p.position.y, p.position.z, p.heading, p.punchPhase || 0);
         } else {
           if (p.shadow) p.shadow.visible = true;
           p.rig.update(dt, p.position.x, p.position.z, p.heading, personGround, this, jumpAir);
