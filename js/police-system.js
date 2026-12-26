@@ -362,10 +362,24 @@ export class PoliceSystem {
     }
   }
 
+  isPlayerFlying() {
+    return this.controller.activeMode === 'helicopter'
+      || (this.controller.activeMode === 'ironman' && !!this.controller.entities.ironman?.flying);
+  }
+
+  isPlayerInWater(playerPos) {
+    if (this.controller.activeMode === 'boat') return true;
+    if (this.controller.activeMode === 'person' && !!this.controller.entities.person?.swimming) return true;
+    // Never count flying over the river as "in water"!
+    return !this.isPlayerFlying() && isWaterPoint(playerPos.x, playerPos.z) && playerPos.y < 4.5;
+  }
+
   spawnUnit(playerPos, isAir = false, forceBoat = false) {
     if (this.units.length >= this.getMaxPoliceCount()) return;
-    const playerInWater = forceBoat || this.controller.activeMode === 'boat' || !!this.controller.entities.person?.swimming || isWaterPoint(playerPos.x, playerPos.z);
-    const isBoat = !isAir && playerInWater;
+    const allowAir = isAir && this.isPlayerFlying();
+    const playerInWater = this.isPlayerInWater(playerPos);
+    const isBoat = !allowAir && playerInWater && (forceBoat || playerInWater);
+    isAir = allowAir;
 
     // Pick a spawn point matching the unit domain (open water for boats, Manhattan land for cruisers!)
     let sx = playerPos.x, sz = playerPos.z;
@@ -456,12 +470,16 @@ export class PoliceSystem {
       }
     }
 
-    // Spawn units up to tiered escape cap (3 for first 10 fights, +3 every 10 escapes: 6, 9, 12...)
+    // Spawn units matching player domain up to tiered escape cap:
+    // - Helicopters ONLY spawn when player is flying!
+    // - Patrol boats ONLY spawn when player is in water!
+    // - Cruisers spawn when player is on land!
+    const playerFlying = this.isPlayerFlying();
+    const playerInWater = this.isPlayerInWater(playerPos);
     this.spawnCooldown -= dt;
     const targetCount = this.getMaxPoliceCount();
     if (this.spawnCooldown <= 0 && this.units.length < targetCount && !this.isEscaping && !this.squadCleared) {
-      const wantAir = this.stars >= 3 && (playerPos.y > 18 || Math.random() < 0.35);
-      this.spawnUnit(playerPos, wantAir);
+      this.spawnUnit(playerPos, playerFlying, playerInWater);
       this.spawnCooldown = Math.max(2.2, (this.escapeCount < 30 ? 5.6 : 4.2) - this.stars * 0.4);
     }
 
@@ -622,6 +640,20 @@ export class PoliceSystem {
       u.z += u.vz * dt;
 
       if (u.air) {
+        if (!playerFlying) {
+          // Player landed: helicopter climbs away cleanly instead of haunting ground/water!
+          u.y += dt * 18;
+          u.x += Math.sin(u.heading) * 14 * dt;
+          u.z += Math.cos(u.heading) * 14 * dt;
+          u.mesh.position.set(u.x, u.y, u.z);
+          u.mesh.rotation.set(-0.08, u.heading, 0);
+          if (u.y > Math.max(135, playerPos.y + 115)) {
+            u.mesh.removeFromParent();
+            u.alive = false;
+            this.units.splice(i, 1);
+          }
+          continue;
+        }
         const targetY = Math.max(24, playerPos.y + 8);
         u.y += (targetY - u.y) * Math.min(1, dt * 2.0);
         u.mesh.position.set(u.x, u.y, u.z);
@@ -643,13 +675,21 @@ export class PoliceSystem {
         u.mesh.position.set(u.x, u.y, u.z);
         u.mesh.rotation.set(Math.sin(elapsed * 1.9 + (u.phase || 0)) * 0.03, u.heading, dirSign * -0.06);
       } else {
-        // Never allow ground police cars to drive out onto river water — replace immediately with a Police Boat!
+        // Never allow ground police cars to drive out onto river water:
+        // only replace with a Police Boat when the player is ACTUALLY in water!
         if (isWaterPoint(u.x, u.z)) {
-          u.mesh.removeFromParent();
-          u.alive = false;
-          this.units.splice(i, 1);
-          this.spawnUnit(playerPos, false, true);
-          continue;
+          if (playerInWater) {
+            u.mesh.removeFromParent();
+            u.alive = false;
+            this.units.splice(i, 1);
+            this.spawnUnit(playerPos, false, true);
+            continue;
+          }
+          u.x -= u.vx * dt * 1.5;
+          u.z -= u.vz * dt * 1.5;
+          u.vx = -u.vx * 0.5;
+          u.vz = -u.vz * 0.5;
+          u.orbitDir = -dirSign;
         }
         // Hard 3.2m building clearance push-out + velocity wall-sliding (ZERO wall clipping!)
         const pad = 3.2;

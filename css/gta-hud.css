@@ -756,6 +756,10 @@ body.tap-aim-active #canvas-container canvas {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+  touch-action: none;
+}
+#gta-action-pad button {
+  touch-action: none;
 }
 .gta-round-btn[hidden] {
   display: none !important;

@@ -992,14 +992,50 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     weaponsModal.classList.remove('hidden');
   });
 
-  // Fire button (hold for continuous / Unibeam / rapid pulse!)
-  const setFire = (v) => { fireHeld = v; fireBtn.classList.toggle('pressed', v); };
-  fireBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); setFire(true); fireNow(); });
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave']) {
-    fireBtn.addEventListener(ev, () => setFire(false));
-  }
+  // True per-pointer multitouch hold helper: lets player drive/fly with left thumb while holding FIRE / BOOST / UP / DOWN with right thumb!
+  const activeHoldReleases = [];
+  const bindHold = (btn, onChange, onStart = null) => {
+    const heldIds = new Set();
+    const sync = () => {
+      const active = heldIds.size > 0;
+      btn.classList.toggle('pressed', active);
+      onChange(active);
+    };
+    const releaseId = (id) => {
+      if (!heldIds.delete(id)) return;
+      if (btn.hasPointerCapture?.(id)) btn.releasePointerCapture(id);
+      sync();
+    };
+    const releaseAll = () => {
+      if (heldIds.size === 0) return;
+      for (const id of [...heldIds]) {
+        if (btn.hasPointerCapture?.(id)) btn.releasePointerCapture(id);
+      }
+      heldIds.clear();
+      sync();
+    };
+    activeHoldReleases.push(releaseAll);
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      heldIds.add(e.pointerId);
+      btn.setPointerCapture?.(e.pointerId);
+      sync();
+      onStart?.();
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      btn.addEventListener(ev, (e) => releaseId(e.pointerId));
+    }
+  };
+  const releaseAllHolds = () => { for (const fn of activeHoldReleases) fn(); };
+  window.addEventListener('blur', releaseAllHolds);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAllHolds(); });
 
-  // Fly toggle + Boost + Up/Down controls
+  // Fire button (true multitouch hold for continuous firing while driving, flying, or walking!)
+  bindHold(fireBtn, (v) => { fireHeld = v; }, () => fireNow());
+
+  // Fly toggle + Boost + Up/Down controls (each independent per-finger pointer!)
   flyToggleBtn.addEventListener('click', () => {
     const flying = controllerManager.toggleIronManFlight();
     updateFlightUI();
@@ -1007,12 +1043,6 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     triggerHaptic(35, 160);
   });
 
-  const bindHold = (btn, onChange) => {
-    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); btn.classList.add('pressed'); onChange(true); });
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave']) {
-      btn.addEventListener(ev, () => { btn.classList.remove('pressed'); onChange(false); });
-    }
-  };
   bindHold(boostBtn, (v) => { controllerManager.boosting = v; boostBtn.classList.toggle('active', v); });
   bindHold(jumpUpBtn, (v) => controllerManager.setTouchInput('up', v ? 1 : 0));
   bindHold(flyDownBtn, (v) => controllerManager.setTouchInput('down', v ? 1 : 0));
@@ -1158,10 +1188,14 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   function getMuzzleWorld() {
     const ent = controllerManager.getActiveEntity();
     const h = ent.heading || 0;
+    const mode = controllerManager.activeMode;
+    const isBus = mode === 'car' && ent.getActiveModelKey?.() === 'nyc-bus';
+    const fwd = isBus ? 5.8 : mode === 'boat' ? 3.8 : mode === 'helicopter' ? 3.2 : mode === 'car' ? 2.6 : mode === 'ironman' ? 1.8 : 1.4;
+    const up = isBus ? 2.4 : mode === 'boat' ? 1.9 : mode === 'helicopter' ? 1.4 : mode === 'car' ? 1.6 : 1.35;
     return new THREE.Vector3(
-      ent.position.x + Math.sin(h) * 1.4,
-      ent.position.y + (controllerManager.activeMode === 'car' ? 1.55 : controllerManager.activeMode === 'helicopter' ? 1.1 : 1.35),
-      ent.position.z + Math.cos(h) * 1.4
+      ent.position.x + Math.sin(h) * fwd,
+      ent.position.y + up,
+      ent.position.z + Math.cos(h) * fwd
     );
   }
 
