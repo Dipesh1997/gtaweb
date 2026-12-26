@@ -187,6 +187,8 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       <div id="gta-escape-bar"></div>
     </div>
 
+    <button id="btn-open-credits" type="button" title="View Credits &amp; Licenses">📜 CREDITS</button>
+
     <div id="gta-mission-card">
       <div class="gta-cash-row">
         <span id="gta-cash">$0</span>
@@ -254,6 +256,59 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
         <div id="gta-weapons-grid" class="gta-grid"></div>
       </div>
     </div>
+
+    <div id="gta-credits-modal" class="gta-modal hidden" role="dialog" aria-label="Credits and Licenses">
+      <div class="gta-modal-box credits-modal-box">
+        <div class="gta-modal-head">
+          <h3>📜 CREDITS &amp; LICENSES</h3>
+          <button id="btn-close-credits" class="gta-close" type="button">CLOSE</button>
+        </div>
+        <div class="credits-scroll">
+          <div class="credits-section-title">CORE PROJECTS &amp; ARCHITECTURE</div>
+          <ul class="credits-list">
+            <li><strong>Slop New York</strong> (<code>mrdoob/slop-newyork</code>) — Base procedural NYC open-world simulation &amp; city architecture · <em>MIT License</em></li>
+            <li><strong>AEGIS</strong> (<code>Mnilax/aegis</code>) — Free-roam destruction/flight concepts &amp; <code>aegis-titan.glb</code> sculpted flight armor suit · <em>AEGIS Attribution License</em></li>
+          </ul>
+
+          <div class="credits-section-title">3D MODELS — VEHICLES, TRAINS &amp; STATIONS</div>
+          <ul class="credits-list">
+            <li><strong>Police Car</strong> (<code>BwwnUrWGmV</code>) — Quaternius · <em>CC0 1.0 Public Domain</em></li>
+            <li><strong>Car / Street Sedan</strong> (<code>HQ0hvRM2XR</code>) — Quaternius · <em>CC BY 3.0</em></li>
+            <li><strong>CAR Model / Apex V12 Sports Car</strong> (<code>5zUWP5UsLg-</code>) — Ignition Labs · <em>CC BY 3.0</em></li>
+            <li><strong>Motorcycle / Super Moto</strong> (<code>dse64pqMKAR</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>Railway Carriage (Engine)</strong> (<code>e4aGfJGafPd</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>Railway Carriage (Passenger)</strong> (<code>1EHZsD3ja38</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>train track 2 black</strong> (<code>0LrARHcOWtE</code>) — Jeremy Eyring · <em>CC BY 3.0</em></li>
+            <li><strong>Japanese Train Station</strong> (<code>f2ZQl-lX0gM</code>) — Andrew-John Hickman · <em>CC BY 3.0</em></li>
+            <li><strong>Elevator</strong> (<code>8Yfw9zU245s</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+          </ul>
+
+          <div class="credits-section-title">3D MODELS — BEACH ISLAND &amp; WATER LIFE</div>
+          <ul class="credits-list">
+            <li><strong>Beach Scene</strong> (<code>8VLdvsxYaEg</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>Island</strong> (<code>fG9iP5afr7U</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>Orange Chaise Lounge Chair</strong> (<code>8ir-Gw1ZObm</code>) — S. Paul Michael · <em>CC BY 3.0</em></li>
+            <li><strong>Seagull</strong> (<code>dUFuQoM-k3s</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>Beach Umbrella</strong> (<code>936irBEUnpu</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>Palm Tree</strong> (<code>41Ai8nhT--M</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+            <li><strong>Yacht / Turbo Jetboat</strong> (<code>9znU2c-dTSR</code>) — Alex Safayan · <em>CC BY 3.0</em></li>
+            <li><strong>Boat / Wave Cruiser</strong> (<code>e02dSDtIoo1</code>) — Poly by Google · <em>CC BY 3.0</em></li>
+          </ul>
+
+          <div class="credits-section-title">LIBRARIES, PLATFORMS &amp; TOOLS</div>
+          <ul class="credits-list">
+            <li><strong>Three.js</strong> (WebGPU, TSL Shading Language, GLTFLoader &amp; addons) — <code>mrdoob/three.js</code> r188dev · <em>MIT License</em></li>
+            <li><strong>Poly Pizza / Poly by Google</strong> — 3D model platform &amp; open CC0 / CC BY 3.0 assets (<code>poly.pizza</code>)</li>
+            <li><strong>Google Antigravity</strong> — AI development &amp; engineering assistant</li>
+          </ul>
+
+          <div class="credits-missing-box">
+            If some credits are missing or need updating, please mail me at
+            <a href="mailto:dipeshedge@gmail.com">dipeshedge@gmail.com</a> — we will add your credits soon!
+          </div>
+        </div>
+      </div>
+    </div>
   `;
   document.body.appendChild(hud);
 
@@ -273,6 +328,17 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   const mDesc = hud.querySelector('#gta-mission-desc');
   const mProgFill = hud.querySelector('#gta-mission-prog-fill');
   const mProgText = hud.querySelector('#gta-mission-prog-text');
+  const creditsBtn = hud.querySelector('#btn-open-credits');
+  const creditsModal = hud.querySelector('#gta-credits-modal');
+  const closeCreditsBtn = hud.querySelector('#btn-close-credits');
+  creditsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    garageModal.classList.add('hidden');
+    weaponsModal.classList.add('hidden');
+    creditsModal.classList.toggle('hidden');
+  });
+  closeCreditsBtn.addEventListener('click', () => creditsModal.classList.add('hidden'));
+  creditsModal.addEventListener('click', (e) => { if (e.target === creditsModal) creditsModal.classList.add('hidden'); });
   const fireBtn = hud.querySelector('#btn-fire');
   const weaponCycleBtn = hud.querySelector('#btn-weapon-cycle');
   const flyToggleBtn = hud.querySelector('#btn-fly-toggle');
@@ -805,6 +871,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     }
     const stModal = document.getElementById('station-confirm-modal');
     if (stModal && !stModal.classList.contains('hidden')) { stModal.classList.add('hidden'); return true; }
+    if (!creditsModal.classList.contains('hidden')) { creditsModal.classList.add('hidden'); return true; }
     if (!garageModal.classList.contains('hidden')) { garageModal.classList.add('hidden'); return true; }
     if (!weaponsModal.classList.contains('hidden')) { weaponsModal.classList.add('hidden'); return true; }
     return false;
