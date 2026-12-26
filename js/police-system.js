@@ -275,13 +275,17 @@ export class PoliceSystem {
 
     this.units = [];
     this.destroyedCount = 0;
-    this.escapeCount = 0; // first 30 escapes: slower tactical police + kill-squad-to-escape!
+    this.escapeCount = 0; // 0–9: max 3 total units per chase; +3 every 10 escapes!
+    this.chaseSpawnedCount = 0;
+    this.postEscapeCooldown = 0; // 5s grace period after escaping before next chase can begin!
     this.squadCleared = false;
     loadPoliceCarGLB();
     loadPoliceBoatGLB();
   }
 
   addHeat(amount) {
+    // Wait 5 full seconds after an escape before allowing the next police chase to start!
+    if (this.postEscapeCooldown > 0) return;
     const wasClean = this.stars === 0;
     this.heat = Math.min(5.2, this.heat + amount);
     const nextStars = Math.min(5, Math.floor(this.heat + 0.35));
@@ -291,6 +295,7 @@ export class PoliceSystem {
       this.isEscaping = false;
       this.squadCleared = false;
       if (wasClean && this.units.length === 0) {
+        this.chaseSpawnedCount = 0;
         this.policeDispatched = false;
         this.dispatchTimer = POLICE_DISPATCH_DELAY;
       }
@@ -310,6 +315,7 @@ export class PoliceSystem {
     this.isEscaping = false;
     this.isTackling = false;
     this.squadCleared = false;
+    this.chaseSpawnedCount = 0;
     this.struggleTimer = 0;
     this.struggleRemaining = TACKLE_STRUGGLE_DURATION;
     this._tackleHapticCooldown = 0;
@@ -317,6 +323,7 @@ export class PoliceSystem {
     this.units.length = 0;
     if (awardBonus && oldStars > 0) {
       this.escapeCount++;
+      this.postEscapeCooldown = 5.0; // Mandatory 5s breathing room before next chase starts!
       this.hooks.onEvaded?.(oldStars);
     }
   }
@@ -374,8 +381,10 @@ export class PoliceSystem {
     return !this.isPlayerFlying() && isWaterPoint(playerPos.x, playerPos.z) && playerPos.y < 4.5;
   }
 
-  spawnUnit(playerPos, isAir = false, forceBoat = false) {
-    if (this.units.length >= this.getMaxPoliceCount()) return;
+  spawnUnit(playerPos, isAir = false, forceBoat = false, isSwap = false) {
+    const cap = this.getMaxPoliceCount();
+    if (this.units.length >= cap) return;
+    if (!isSwap && this.chaseSpawnedCount >= cap) return;
     const allowAir = isAir && this.isPlayerFlying();
     const playerInWater = this.isPlayerInWater(playerPos);
     const isBoat = !allowAir && playerInWater && (forceBoat || playerInWater);
@@ -405,6 +414,7 @@ export class PoliceSystem {
     this.group.add(visual.group);
 
     const idx = this.units.length;
+    if (!isSwap) this.chaseSpawnedCount++;
     this.units.push({
       alive: true,
       air: isAir,
@@ -438,6 +448,11 @@ export class PoliceSystem {
     const playerPos = entity.position;
 
     if (this.bustedActive) return;
+
+    // Tick mandatory 5-second post-escape cooldown before next chase can trigger!
+    if (this.postEscapeCooldown > 0) {
+      this.postEscapeCooldown = Math.max(0, this.postEscapeCooldown - dt);
+    }
 
     // Gentle HP regen when out of danger
     if (this.stars === 0 && this.playerHp < this.maxPlayerHp) {
@@ -478,7 +493,7 @@ export class PoliceSystem {
     const playerInWater = this.isPlayerInWater(playerPos);
     this.spawnCooldown -= dt;
     const targetCount = this.getMaxPoliceCount();
-    if (this.spawnCooldown <= 0 && this.units.length < targetCount && !this.isEscaping && !this.squadCleared) {
+    if (this.spawnCooldown <= 0 && this.units.length < targetCount && this.chaseSpawnedCount < targetCount && !this.isEscaping && !this.squadCleared) {
       this.spawnUnit(playerPos, playerFlying, playerInWater);
       this.spawnCooldown = Math.max(2.2, (this.escapeCount < 30 ? 5.6 : 4.2) - this.stars * 0.4);
     }
@@ -682,7 +697,7 @@ export class PoliceSystem {
             u.mesh.removeFromParent();
             u.alive = false;
             this.units.splice(i, 1);
-            this.spawnUnit(playerPos, false, true);
+            this.spawnUnit(playerPos, false, true, true);
             continue;
           }
           u.x -= u.vx * dt * 1.5;

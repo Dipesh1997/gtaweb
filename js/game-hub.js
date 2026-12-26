@@ -34,8 +34,11 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   // --- Core Gameplay Systems ---
   const missions = new MissionsSystem(scene, (ev) => {
     if (ev.type === 'complete') {
-      showToast(`MISSION PASSED! +$${ev.mission.reward}`, '#4ade80', 3000);
+      showToast(`MISSION PASSED! +$${ev.mission.reward} · +${ev.xpGain || 250} XP`, '#4ade80', 3000);
       triggerHaptic(180, 255);
+    } else if (ev.type === 'levelup') {
+      setTimeout(() => showToast(`⭐ LEVEL UP! LVL ${ev.level} (${ev.xp} XP)`, '#facc15', 2800), 1200);
+      triggerHaptic(140, 220);
     }
   });
 
@@ -74,13 +77,14 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     onEvaded: (stars) => {
       const bonus = missions.recordEvaded(stars);
       const nextCap = police.getMaxPoliceCount();
+      const xpGain = stars * 100;
       const tierUp = police.escapeCount > 0 && police.escapeCount % 10 === 0;
       showToast(
         tierUp
-          ? `EVADED! +$${bonus} · NEXT: ${nextCap} POLICE UNITS!`
-          : `EVADED POLICE! +$${bonus}`,
+          ? `EVADED! +$${bonus} · +${xpGain} XP · 5s SAFE · NEXT: ${nextCap} UNITS!`
+          : `EVADED! +$${bonus} · +${xpGain} XP · 5s SAFE`,
         tierUp ? '#facc15' : '#34d399',
-        tierUp ? 3200 : 2600
+        tierUp ? 3400 : 2600
       );
       triggerHaptic(120, 200);
     },
@@ -127,6 +131,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     },
     onVehicleWrecked: ({ reward }) => {
       missions.addCash(reward || 250);
+      missions.addXp(25, 'wreck');
     },
     onVehicleExploded: (mode) => {
       controllerManager.exitActiveVehicle();
@@ -209,6 +214,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     <div id="gta-mission-card">
       <div class="gta-cash-row">
         <span id="gta-cash">$0</span>
+        <span id="gta-xp-badge" style="color:#fde047;font-size:10px;font-weight:900;">LVL 1</span>
         <span id="gta-stats-mini">🏚 0</span>
       </div>
       <div class="gta-hp-row">
@@ -233,7 +239,6 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       <button id="btn-open-garage" class="gta-pill-btn garage" type="button">🤖 GARAGE</button>
       <button id="btn-open-weapons" class="gta-pill-btn weapons" type="button">💼 BAG</button>
       <button id="btn-reset-city" class="gta-pill-btn danger" type="button" title="Rebuild destroyed buildings">♻</button>
-      <button id="btn-gfx-cycle" class="gta-pill-btn" type="button" title="Graphics preset">⚙ ${GFX.id.toUpperCase()}</button>
     </div>
 
     <label id="tap-aim-toggle" title="Click left mouse or touch anywhere on screen to aim &amp; fire">
@@ -445,6 +450,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   const starsEls = [...hud.querySelectorAll('.gta-star')];
   const escapeBar = hud.querySelector('#gta-escape-bar');
   const cashEl = hud.querySelector('#gta-cash');
+  const xpBadgeEl = hud.querySelector('#gta-xp-badge');
   const statsMiniEl = hud.querySelector('#gta-stats-mini');
   const hpFill = hud.querySelector('#gta-hp-fill');
   const hpLabel = hud.querySelector('#gta-hp-label');
@@ -980,12 +986,6 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     police.clearWanted(false);
     showToast('CITY REBUILT & CAR REPAIRED!', '#4ade80', 1800);
   });
-  hud.querySelector('#btn-gfx-cycle').addEventListener('click', () => {
-    const ids = Object.keys(PRESETS);
-    const next = ids[(ids.indexOf(GFX.id) + 1) % ids.length];
-    showToast(`GRAPHICS: ${next.toUpperCase()}`, '#38bdf8', 1200);
-    setTimeout(() => setGraphicsPreset(next), 300);
-  });
 
   weaponCycleBtn.addEventListener('click', () => {
     renderWeapons();
@@ -1450,6 +1450,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
         }
       }
       cashEl.textContent = `$${missions.cash.toLocaleString('en-US')}`;
+      if (xpBadgeEl) xpBadgeEl.textContent = `LVL ${missions.level} · ${missions.xp}XP`;
       statsMiniEl.textContent = `🏚${destruction.collapsedCount} 🚓${police.destroyedCount} 👤${propsDamage.npcKilled} 🌳${propsDamage.propsDestroyed}`;
       const pHp = Math.max(0, Math.min(100, Math.round(police.playerHp)));
       hpFill.style.width = `${pHp}%`;

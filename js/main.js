@@ -1022,4 +1022,86 @@ async function initApp() {
   });
 }
 
-initApp();
+function setupHomeScreenAndStart() {
+  const hs = document.getElementById('home-screen');
+  const autoStart = sessionStorage.getItem('slopnyc-autostart') === '1';
+  if (!hs || autoStart) {
+    sessionStorage.removeItem('slopnyc-autostart');
+    if (hs) hs.classList.add('hidden');
+    initApp();
+    return;
+  }
+
+  // Show saved XP & Level right on the Home Screen
+  const xpPill = document.getElementById('hs-xp-pill');
+  try {
+    const saved = JSON.parse(localStorage.getItem('slopnyc-progress'));
+    if (saved && xpPill) {
+      const xp = saved.xp || 0;
+      const lvl = Math.floor(Math.sqrt(Math.max(0, xp) / 250)) + 1;
+      xpPill.innerHTML = `LVL ${lvl}<br />${xp.toLocaleString('en-US')} XP`;
+    }
+  } catch { /* ignore */ }
+
+  // Graphics Quality Selection (applied BEFORE WebGPU renderer starts for a clean in-game HUD!)
+  let chosenPreset = GFX.id;
+  const gfxBtns = [...hs.querySelectorAll('.hs-gfx-btn')];
+  const syncGfxBtns = () => {
+    for (const b of gfxBtns) b.classList.toggle('selected', b.dataset.gfxId === chosenPreset);
+  };
+  for (const b of gfxBtns) {
+    b.addEventListener('click', () => {
+      chosenPreset = b.dataset.gfxId;
+      try { localStorage.setItem('slopnyc-gfx-preset', chosenPreset); } catch { /* ignore */ }
+      syncGfxBtns();
+    });
+  }
+  syncGfxBtns();
+
+  // Optional Google Play Games Services Sign-In
+  const gpgBtn = document.getElementById('hs-gpg-btn');
+  const refreshPlayGamesUI = () => {
+    if (!gpgBtn) return;
+    const bridge = window.AndroidPlayGames;
+    if (!bridge) {
+      gpgBtn.className = 'hs-gpg-btn web-note';
+      gpgBtn.textContent = '🎮 Play Games XP · Android App (Optional)';
+      gpgBtn.disabled = true;
+      return;
+    }
+    try {
+      if (!bridge.isConfigured?.()) {
+        gpgBtn.className = 'hs-gpg-btn web-note';
+        gpgBtn.textContent = '🎮 Play Games (Optional · Local XP Active)';
+        gpgBtn.disabled = true;
+        return;
+      }
+      if (bridge.isSignedIn?.()) {
+        const name = bridge.getPlayerName?.() || 'Player';
+        gpgBtn.className = 'hs-gpg-btn signed-in';
+        gpgBtn.textContent = `✅ Play Games: ${name}`;
+      } else {
+        gpgBtn.className = 'hs-gpg-btn';
+        gpgBtn.textContent = '🎮 Sign in with Play Games (Optional)';
+      }
+    } catch { /* ignore */ }
+  };
+  window.__onPlayGamesAuthChanged = () => refreshPlayGamesUI();
+  gpgBtn?.addEventListener('click', () => {
+    try { window.AndroidPlayGames?.signIn?.(); } catch { /* ignore */ }
+  });
+  refreshPlayGamesUI();
+
+  // PLAY launches the game with the chosen graphics preset!
+  document.getElementById('hs-play-btn')?.addEventListener('click', () => {
+    if (chosenPreset !== GFX.id) {
+      sessionStorage.setItem('slopnyc-autostart', '1');
+      location.reload();
+      return;
+    }
+    hs.classList.add('hidden');
+    initApp();
+  });
+}
+
+setupHomeScreenAndStart();

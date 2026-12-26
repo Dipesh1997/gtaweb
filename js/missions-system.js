@@ -65,11 +65,17 @@ export const MISSION_LIST = [
   }
 ];
 
+export function computeLevel(xp) {
+  return Math.floor(Math.sqrt(Math.max(0, xp) / 250)) + 1;
+}
+
 export class MissionsSystem {
   constructor(scene, onEvent) {
     this.scene = scene;
     this.onEvent = onEvent;
     this.cash = 0;
+    this.xp = 0;
+    this.level = 1;
     this.completedCount = 0;
     this.index = 0;
     this.resetCounters();
@@ -79,6 +85,8 @@ export class MissionsSystem {
       const saved = JSON.parse(localStorage.getItem('slopnyc-progress'));
       if (saved) {
         this.cash = saved.cash || 0;
+        this.xp = saved.xp || 0;
+        this.level = computeLevel(this.xp);
         this.completedCount = saved.completedCount || 0;
         this.index = (saved.index || 0) % MISSION_LIST.length;
       }
@@ -125,10 +133,30 @@ export class MissionsSystem {
     try {
       localStorage.setItem('slopnyc-progress', JSON.stringify({
         cash: this.cash,
+        xp: this.xp,
+        level: this.level,
         completedCount: this.completedCount,
         index: this.index
       }));
     } catch { /* ignore */ }
+  }
+
+  addXp(amount, reason = '') {
+    const gain = Math.max(0, Math.round(amount));
+    if (!gain) return { levelUp: false, level: this.level, xp: this.xp };
+    const prevLevel = this.level;
+    this.xp += gain;
+    this.level = computeLevel(this.xp);
+    this.save();
+    // Optional Google Play Games Services XP sync (safe no-op when offline/signed out/on web)
+    try {
+      window.AndroidPlayGames?.submitXp?.(this.xp, this.level, String(reason || ''));
+    } catch { /* ignore */ }
+    const levelUp = this.level > prevLevel;
+    if (levelUp) {
+      this.onEvent?.({ type: 'levelup', level: this.level, xp: this.xp });
+    }
+    return { levelUp, level: this.level, xp: this.xp, gain };
   }
 
   addCash(amount) {
@@ -142,16 +170,20 @@ export class MissionsSystem {
 
   recordCollapse() {
     this.missionCollapsed++;
+    this.addXp(60, 'collapse');
   }
 
   recordPoliceDestroyed() {
     this.missionPoliceDestroyed++;
     this.addCash(500);
+    this.addXp(50, 'police');
   }
 
   recordEvaded(stars) {
     const bonus = stars * 750;
+    const xpGain = stars * 100;
     this.addCash(bonus);
+    this.addXp(xpGain, 'escape');
     if (stars >= 2) this.missionEvaded = true;
     return bonus;
   }
@@ -173,12 +205,13 @@ export class MissionsSystem {
     if (val >= m.target) {
       this.completedCount++;
       this.addCash(m.reward);
+      this.addXp(250, 'mission:' + m.id);
       const finished = m;
       this.index = (this.index + 1) % MISSION_LIST.length;
       this.resetCounters();
       this.placeBeacon();
       this.save();
-      this.onEvent?.({ type: 'complete', mission: finished, next: this.getCurrent() });
+      this.onEvent?.({ type: 'complete', mission: finished, xpGain: 250, next: this.getCurrent() });
     }
     return {
       mission: m,

@@ -71,9 +71,10 @@
   <link rel="modulepreload" href="./js/audio-acoustics.js" />
   <link rel="modulepreload" href="./js/audio-system.js" />
   <link rel="modulepreload" href="./js/main.js" />
-  <script type="module" src="./js/main.js?v=20261226o"></script>
-  <link rel="stylesheet" href="./css/style.css?v=20261226o" />
-  <link rel="stylesheet" href="./css/gta-hud.css?v=20261226o" />
+  <script type="module" src="./js/main.js?v=20261226p"></script>
+  <link rel="stylesheet" href="./css/style.css?v=20261226p" />
+  <link rel="stylesheet" href="./css/gta-hud.css?v=20261226p" />
+  <link rel="stylesheet" href="./css/home-screen.css?v=20261226p" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -105,6 +106,44 @@
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
     </defs>
   </svg>
+
+  <!-- Pre-Game Home Screen: Choose Graphics Quality BEFORE loading & Optional Google Play Games Sign-In -->
+  <section id="home-screen" role="dialog" aria-modal="true" aria-label="Home Screen">
+    <div class="hs-card">
+      <div class="hs-head">
+        <img class="hs-icon" src="./icon-192.jpg" alt="Grand Theft Open World Icon" />
+        <div class="hs-title-wrap">
+          <h1 class="hs-title">Grand Theft Open World</h1>
+          <p class="hs-sub">Choose graphics quality before entering the city</p>
+        </div>
+        <div id="hs-xp-pill" class="hs-xp-pill">LVL 1<br />0 XP</div>
+      </div>
+
+      <div class="hs-section-label">Graphics Quality</div>
+      <div class="hs-gfx-grid" role="radiogroup" aria-label="Graphics Quality">
+        <button class="hs-gfx-btn" data-gfx-id="perf" type="button">
+          <span class="hs-gfx-ico">⚡</span>
+          <span class="hs-gfx-name">Performance</span>
+          <span class="hs-gfx-desc">Fast 60fps · Best for phones</span>
+        </button>
+        <button class="hs-gfx-btn" data-gfx-id="balanced" type="button">
+          <span class="hs-gfx-ico">⚖️</span>
+          <span class="hs-gfx-name">Balanced</span>
+          <span class="hs-gfx-desc">Shadows, Bloom &amp; smooth FPS</span>
+        </button>
+        <button class="hs-gfx-btn" data-gfx-id="high" type="button">
+          <span class="hs-gfx-ico">✨</span>
+          <span class="hs-gfx-name">High Quality</span>
+          <span class="hs-gfx-desc">SSR, FSR &amp; full city detail</span>
+        </button>
+      </div>
+
+      <div class="hs-bottom">
+        <button id="hs-gpg-btn" class="hs-gpg-btn" type="button">🎮 Play Games Sign-In (Optional)</button>
+        <button id="hs-play-btn" class="hs-play-btn" type="button">▶ PLAY</button>
+      </div>
+    </div>
+  </section>
 
   <!-- Loading Screen -->
   <div id="loading-overlay" role="status" aria-live="polite">
