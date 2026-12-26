@@ -402,6 +402,8 @@ class ThirdPersonControllerManager {
     }
     ent.speed = 0;
     if (this.activeMode === 'person') {
+      ent._onRoof = false;
+      ent.swimming = false;
       ent.verticalVel = 0;
       ent.jumping = false;
       ent.jumpPrep = 0;
@@ -454,11 +456,11 @@ class ThirdPersonControllerManager {
     const reach = Math.max(shape.extX, shape.extZ);
     const margin = heli ? 6000 : 0;
     const entity = this.getActiveEntity();
-    // Conservative body cylinders, including the taxi's corners, bicycle wheels and helicopter tail/rotor.
-    const body = { person: [0.48, 1.9], car: [2.4, 1.9], cyclist: [1.0, 1.9], helicopter: [6.2, 3.2], ironman: [0.6, 2.0] };
+    // Conservative body cylinders, including the taxi's corners, bicycle wheels, helicopter tail/rotor, Iron Man & boat.
+    const body = { person: [0.48, 1.9], car: [2.4, 1.9], cyclist: [1.0, 1.9], helicopter: [6.2, 3.2], ironman: [0.6, 2.0], boat: [3.4, 2.2] };
     const others = Object.values(this.entities).filter(e => e !== entity).map(e => ({
-      x: e.position.x, z: e.position.z, radius: body[e.type][0],
-      bottom: e.position.y - (e.type === 'helicopter' ? 0.7 : 0), top: e.position.y + body[e.type][1]
+      x: e.position.x, z: e.position.z, radius: (body[e.type] || [1.2, 2.0])[0],
+      bottom: e.position.y - (e.type === 'helicopter' ? 0.7 : 0), top: e.position.y + (body[e.type] || [1.2, 2.0])[1]
     }));
     const cameraBack = Math.cos(0.09) * entity.chaseDistance;
     const cameraUp = entity.chaseHeight + Math.sin(0.09) * entity.chaseDistance * 0.85;

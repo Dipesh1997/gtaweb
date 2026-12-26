@@ -596,7 +596,7 @@ async function initApp() {
       cameraSystem.resetForTeleport();
       selectCamera('chase', true);
       mapSystem.waypoint = { x, z, name: placeName || 'Beach Island' };
-      gameHub?.showToast?.('WELCOME TO BEACH ISLAND! 🏖️', '#22d3ee', 2200);
+      gameHub?.showToast?.(`WELCOME TO ${(placeName || 'BEACH ISLAND').toUpperCase()}! 🏖️`, '#22d3ee', 2200);
       return { x, z };
     }
     if (platformY != null) {
@@ -616,7 +616,7 @@ async function initApp() {
       active.mesh.position.copy(active.position);
       active.mesh.rotation.y = active.heading;
       if (active.rig?.reset) active.rig.reset(x, z, active.heading, () => platformY, controllerManager);
-      if (stationId) railwaySystem.summonTrainForStation(stationId, 118); // train arrives from left in ~6s!
+      if (stationId != null) railwaySystem.summonTrainForStation(stationId, 118); // train arrives from left in ~6s!
       touchControls.reset();
       gamepadControls.reset();
       cameraSystem.resetForTeleport();
@@ -685,9 +685,26 @@ async function initApp() {
   teleportButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.getAttribute('data-teleport');
-      const loc = TELEPORT_LOCATIONS[key];
-      if (loc) {
-        teleportTo(loc.x, loc.z, loc.heading);
+      if (key === 'beach') {
+        const sp = beachSystem.spawn;
+        teleportTo(sp.x, sp.z, sp.heading, null, 'Beach Island', null, true);
+      } else if (key === 'far_island') {
+        const sp = beachSystem.farIsland.spawn;
+        teleportTo(sp.x, sp.z, sp.heading, null, 'Far Island', null, true);
+      } else if (key && key.startsWith('st_')) {
+        const stIdx = railwaySystem.stations.findIndex((s) => s.id === key);
+        const st = railwaySystem.stations[stIdx];
+        if (st) {
+          teleportTo(st.spawnX, st.spawnZ, st.spawnYaw, st.platformY, st.name, stIdx, false);
+        }
+      } else {
+        const loc = TELEPORT_LOCATIONS[key];
+        if (loc) {
+          if (controllerManager.activeMode === 'boat') selectMode('person');
+          teleportTo(loc.x, loc.z, loc.heading);
+          const label = btn.querySelector('.pop-name')?.textContent || getLocationLabel(loc.x, loc.z);
+          gameHub?.showToast?.(`TELEPORTED: ${label.toUpperCase()}`, '#38bdf8', 1600);
+        }
       }
       closePopovers();
     });
