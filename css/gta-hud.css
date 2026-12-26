@@ -477,10 +477,10 @@
   color: #6ee7b7;
 }
 
-/* Top-Left Credits Button (placed cleanly right above Mission card!) */
+/* Top-Left Credits Button (placed cleanly below brand/FPS & right above Mission card!) */
 #btn-open-credits {
   position: fixed;
-  top: 50px;
+  top: 76px;
   left: 10px;
   padding: 3px 10px;
   border-radius: 8px;
@@ -559,7 +559,7 @@
 /* Top-Left Mission & Cash Pill */
 #gta-mission-card {
   position: fixed;
-  top: 76px;
+  top: 102px;
   left: 10px;
   max-width: 212px;
   padding: 6px 9px;
@@ -921,6 +921,8 @@
 /* Compact existing desktop chrome on small phones so gameplay stays unobstructed */
 @media (max-height: 520px), (max-width: 980px) {
   .hud-top-left { top: 8px !important; left: 10px !important; }
+  #btn-open-credits { top: 52px; }
+  #gta-mission-card { top: 76px; }
   .hud-top-left .repo-link { display: none; }
   .hud-top-left .brand-subtitle { font-size: 10px; }
   .hud-top-left .brand { padding: 4px 8px; }

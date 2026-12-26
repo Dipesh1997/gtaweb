@@ -644,6 +644,7 @@ class ThirdPersonControllerManager {
     const gltfLoader = new GLTFLoader();
     const baseCarChildren = [...chassisPivot.children];
     let pendingCarModel = null;
+    let carEntityRef = null;
 
     const applyCustomCar = (key) => {
       pendingCarModel = key || null;
@@ -651,6 +652,17 @@ class ThirdPersonControllerManager {
       for (const ch of baseCarChildren) ch.visible = showBase;
       for (const w of wheels) w.steerPivot.visible = showBase;
       for (const [k, grp] of customCarSlots.entries()) grp.visible = (k === key);
+      if (carEntityRef) {
+        if (key === 'nyc-bus') {
+          carEntityRef.chaseDistance = 14.5;
+          carEntityRef.chaseHeight = 6.2;
+          carEntityRef.cameraTargetOffset.y = 1.9;
+        } else {
+          carEntityRef.chaseDistance = 5.5;
+          carEntityRef.chaseHeight = 2.12;
+          carEntityRef.cameraTargetOffset.y = 0.96;
+        }
+      }
     };
     const attachWheelPivots = (grp) => {
       const pivots = [];
@@ -709,7 +721,16 @@ class ThirdPersonControllerManager {
     busWin.position.y = 2.08;
     const busRoof = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.22, 6.4), busBodyMat);
     busRoof.position.y = 2.92;
-    busHolder.add(busBody, busStripe, busWin, busRoof);
+    const busTailMat = new THREE.MeshBasicNodeMaterial({ color: 0xff2222 });
+    const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.08), busTailMat);
+    tailL.position.set(-0.92, 0.95, -5.32);
+    const tailR = tailL.clone();
+    tailR.position.x = 0.92;
+    const busRearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, 0.22), new THREE.MeshStandardNodeMaterial({ color: 0x1e293b, roughness: 0.7 }));
+    busRearBumper.position.set(0, 0.42, -5.32);
+    const busFrontBumper = busRearBumper.clone();
+    busFrontBumper.position.z = 5.32;
+    busHolder.add(busBody, busStripe, busWin, busRoof, tailL, tailR, busRearBumper, busFrontBumper);
     const busWheelGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.34, 12);
     busWheelGeo.rotateZ(Math.PI * 0.5);
     const busTireMat = new THREE.MeshStandardNodeMaterial({ color: 0x181a1f, roughness: 0.88 });
@@ -727,7 +748,7 @@ class ThirdPersonControllerManager {
 
     this.scene.add(root);
 
-    return {
+    carEntityRef = {
       type: 'car',
       label: 'NYC Yellow Taxi',
       mesh: root,
@@ -757,6 +778,7 @@ class ThirdPersonControllerManager {
       chaseDistance: 5.5,
       chaseHeight: 2.12
     };
+    return carEntityRef;
   }
 
   // =========================================================================
