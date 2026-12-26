@@ -345,19 +345,66 @@ export class PoliceSystem {
         speedMul = 0.72;
       }
 
+      // Helper: test whether a point (x, z) is too close to any intact building wall (keeps full car nose clear!)
+      const isBlockedByWall = (px, pz, pad = 3.2) => {
+        const near = this.controller.nearColliders(px, pz, pad + 3.0);
+        for (let k = 0; k < near.length; k++) {
+          const c = near[k];
+          if (c._destroyed || (c.maxY ?? 0) < 2.2) continue;
+          if (px > c.minX - pad && px < c.maxX + pad && pz > c.minZ - pad && pz < c.maxZ + pad) return true;
+        }
+        return false;
+      };
+
       const desiredSpeed = (u.air
         ? Math.min(44, 24 + this.stars * 4)
         : Math.min(34, 15 + this.stars * 3.8)) * speedMul;
-      const targetHeading = Math.atan2(steerX, steerZ);
+
+      let targetHeading = Math.atan2(steerX, steerZ);
+
+      // SMART OBSTACLE & WALL AVOIDANCE for ground police cruisers!
+      // 1. Cast predictive look-ahead whiskers so police turn AWAY before ever touching buildings/walls
+      // 2. Flip orbit direction cleanly if the current circle leads toward a wall or tight sidewalk gap!
+      if (!u.air) {
+        const feelDist = 8.5;
+        const fx = Math.sin(targetHeading), fz = Math.cos(targetHeading);
+        if (isBlockedByWall(u.x + fx * feelDist, u.z + fz * feelDist, 3.3) || isBlockedByWall(u.x + fx * 4.5, u.z + fz * 4.5, 3.1)) {
+          // Score 8 steering angles around the cruiser to find the cleanest open asphalt lane
+          const offsets = [0.55, -0.55, 1.05, -1.05, 1.57, -1.57, 2.25, -2.25];
+          let bestH = targetHeading;
+          let bestScore = -999;
+          for (const off of offsets) {
+            const ah = targetHeading + off;
+            const ax = Math.sin(ah), az = Math.cos(ah);
+            const clearFar = !isBlockedByWall(u.x + ax * 9.0, u.z + az * 9.0, 3.3);
+            const clearMid = !isBlockedByWall(u.x + ax * 4.8, u.z + az * 4.8, 3.1);
+            if (!clearMid) continue;
+            const score = (clearFar ? 4 : 1) + (ax * rx + az * rz) * 0.6 - Math.abs(off) * 0.45;
+            if (score > bestScore) { bestScore = score; bestH = ah; }
+          }
+          if (bestScore > -999) {
+            targetHeading = bestH;
+            // If steering reversed noticeably against the circle, flip persistent orbit direction!
+            if (Math.sin(bestH) * tx + Math.cos(bestH) * tz < -0.2) {
+              u.orbitDir = -dirSign;
+            }
+          } else {
+            // Tightly boxed in: reverse smoothly back along open street centerline
+            targetHeading = Math.atan2(-fx, -fz);
+            u.orbitDir = -dirSign;
+          }
+        }
+      }
+
       let diff = targetHeading - u.heading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      const turnRate = wantRamPass ? 3.6 : 2.9;
+      const turnRate = wantRamPass ? 4.2 : 4.0;
       u.heading += Math.max(-dt * turnRate, Math.min(dt * turnRate, diff));
 
       const nx = Math.sin(u.heading), nz = Math.cos(u.heading);
-      u.vx += (nx * desiredSpeed - u.vx) * Math.min(1, dt * 3.8);
-      u.vz += (nz * desiredSpeed - u.vz) * Math.min(1, dt * 3.8);
+      u.vx += (nx * desiredSpeed - u.vx) * Math.min(1, dt * 4.2);
+      u.vz += (nz * desiredSpeed - u.vz) * Math.min(1, dt * 4.2);
 
       // Smoke plume when police car has taken hits/ram damage!
       if (!u.air && u.hp < (u.maxHp || 95) * 0.85) {
@@ -379,19 +426,37 @@ export class PoliceSystem {
         const targetY = Math.max(24, playerPos.y + 8);
         u.y += (targetY - u.y) * Math.min(1, dt * 2.0);
       } else {
-        // Simple building avoidance push so police don't drive through intact towers
-        const near = this.controller.nearColliders(u.x, u.z, 5);
+        // Hard 3.2m building clearance push-out + velocity wall-sliding (ZERO wall clipping!)
+        const pad = 3.2;
+        const near = this.controller.nearColliders(u.x, u.z, pad + 3.0);
         for (let k = 0; k < near.length; k++) {
           const c = near[k];
-          if (c._destroyed || (c.maxY ?? 0) < 2.5) continue;
-          if (u.x > c.minX - 2.0 && u.x < c.maxX + 2.0 && u.z > c.minZ - 2.0 && u.z < c.maxZ + 2.0) {
-            const left = Math.abs(u.x - (c.minX - 2.0)), right = Math.abs((c.maxX + 2.0) - u.x);
-            const top = Math.abs(u.z - (c.minZ - 2.0)), bot = Math.abs((c.maxZ + 2.0) - u.z);
+          if (c._destroyed || (c.maxY ?? 0) < 2.2) continue;
+          if (u.x > c.minX - pad && u.x < c.maxX + pad && u.z > c.minZ - pad && u.z < c.maxZ + pad) {
+            const left = Math.abs(u.x - (c.minX - pad)), right = Math.abs((c.maxX + pad) - u.x);
+            const top = Math.abs(u.z - (c.minZ - pad)), bot = Math.abs((c.maxZ + pad) - u.z);
             const m = Math.min(left, right, top, bot);
-            if (m === left) u.x = c.minX - 2.0;
-            else if (m === right) u.x = c.maxX + 2.0;
-            else if (m === top) u.z = c.minZ - 2.0;
-            else u.z = c.maxZ + 2.0;
+            if (m === left) { u.x = c.minX - pad; if (u.vx > 0) u.vx = 0; }
+            else if (m === right) { u.x = c.maxX + pad; if (u.vx < 0) u.vx = 0; }
+            else if (m === top) { u.z = c.minZ - pad; if (u.vz > 0) u.vz = 0; }
+            else { u.z = c.maxZ + pad; if (u.vz < 0) u.vz = 0; }
+            // Align heading gently along the open street tangent instead of pointing nose into the wall!
+            const vMag = Math.hypot(u.vx, u.vz);
+            if (vMag > 1.5) u.heading = Math.atan2(u.vx, u.vz);
+            u.orbitDir = -dirSign;
+          }
+        }
+        // Keep police cruisers cleanly separated from each other so they don't pile into walls!
+        for (let j = 0; j < this.units.length; j++) {
+          if (j === i) continue;
+          const o = this.units[j];
+          if (!o.alive || o.air) continue;
+          const ox = u.x - o.x, oz = u.z - o.z;
+          const od = Math.hypot(ox, oz);
+          if (od < 5.5 && od > 0.01) {
+            const push = (5.5 - od) * 0.5;
+            u.x += (ox / od) * push;
+            u.z += (oz / od) * push;
           }
         }
         u.y = 0.05;
