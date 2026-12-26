@@ -5,6 +5,15 @@ import { GFX, triggerHaptic } from './device-profile.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WATER_Y, getBeachGroundHeight } from './beach-and-water.js';
 import { ISLAND_BOUNDS, getIslandBoundsAtZ } from './city-config.js';
+import {
+  buildHelicopterBodyGeometry,
+  buildHelicopterMainRotorGeometry,
+  buildHelicopterTailRotorGeometry,
+  createLoftedHelicopterMaterial,
+  createRotorDisc,
+  MAIN_ROTOR,
+  TAIL_ROTOR
+} from './helicopter.js';
 
 export const ESCAPE_DIST_H = 180; // metres horizontally to lose police line of sight
 export const ESCAPE_DIST_V = 85;  // metres vertically (Iron Man / Helicopter!) to evade police
@@ -165,25 +174,75 @@ function createPoliceBoatMesh() {
   return { group: g, redLight, blueLight, redMat, blueMat, wake };
 }
 
+// Cached real twin-turbine NYPD Police Air Helicopter built from ./helicopter.js (replaces boxy black drone!)
+let _policeHeliGeos = null;
+function getPoliceHeliAssets() {
+  if (_policeHeliGeos) return _policeHeliGeos;
+  _policeHeliGeos = {
+    body: buildHelicopterBodyGeometry(),
+    mainRotor: buildHelicopterMainRotorGeometry(),
+    tailRotor: buildHelicopterTailRotorGeometry(),
+    mat: createLoftedHelicopterMaterial()
+  };
+  return _policeHeliGeos;
+}
+
 function createPoliceDroneMesh() {
   const g = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardNodeMaterial({ color: 0x16202e, roughness: 0.35, metalness: 0.7 });
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 3.6), bodyMat);
-  hull.position.y = 0.8;
-  g.add(hull);
-  const rotorGeo = new THREE.BoxGeometry(5.6, 0.08, 0.35);
-  const rotorMat = new THREE.MeshBasicNodeMaterial({ color: 0x11151d });
-  const rotor = new THREE.Mesh(rotorGeo, rotorMat);
-  rotor.position.y = 1.65;
+  const assets = getPoliceHeliAssets();
+
+  // Real sculpted fuselage + tailboom + skids + fin!
+  const body = new THREE.Mesh(assets.body, assets.mat);
+  g.add(body);
+
+  // Subtle NYPD Aviation blue stripe wrap along lower fuselage sides
+  const stripeMat = new THREE.MeshBasicNodeMaterial({ color: 0x1d4ed8 });
+  const stripeL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 3.0), stripeMat);
+  stripeL.position.set(-1.12, 1.15, 0.2);
+  const stripeR = stripeL.clone();
+  stripeR.position.x = 1.12;
+  g.add(stripeL, stripeR);
+
+  // Spinning 4-blade Main Rotor + blurred motion disc
+  const rotor = new THREE.Group();
+  rotor.position.set(0, 2.66, -0.35);
+  rotor.add(new THREE.Mesh(assets.mainRotor, assets.mat));
+  const mainDisc = createRotorDisc(MAIN_ROTOR);
+  mainDisc.sweep.value = 0.35;
+  rotor.add(mainDisc.mesh);
   g.add(rotor);
+
+  // Spinning 4-blade Tail Rotor + blurred motion disc
+  const tailRotor = new THREE.Group();
+  tailRotor.position.set(0.18, 2.02, -5.62);
+  tailRotor.add(new THREE.Mesh(assets.tailRotor, assets.mat));
+  const tailDisc = createRotorDisc(TAIL_ROTOR);
+  tailDisc.mesh.rotation.z = -Math.PI / 2;
+  tailDisc.sweep.value = 0.45;
+  tailRotor.add(tailDisc.mesh);
+  g.add(tailRotor);
+
+  // Alternating Red/Blue police strobe lights beneath cabin & tail beacon!
   const redMat = new THREE.MeshBasicNodeMaterial({ color: 0xff2233 });
   const blueMat = new THREE.MeshBasicNodeMaterial({ color: 0x2288ff });
-  const redLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 6, 6), redMat);
-  redLight.position.set(-0.9, 0.65, 1.2);
-  const blueLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 6, 6), blueMat);
-  blueLight.position.set(0.9, 0.65, 1.2);
-  g.add(redLight, blueLight);
-  return { group: g, redLight, blueLight, redMat, blueMat, rotor };
+  const redLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), redMat);
+  redLight.position.set(-0.78, 0.85, 1.0);
+  const blueLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), blueMat);
+  blueLight.position.set(0.78, 0.85, 1.0);
+  const tailBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 6), redMat);
+  tailBeacon.position.set(0, 2.86, -6.04);
+
+  // Soft downward white police searchlight cone!
+  const beamGeo = new THREE.ConeGeometry(4.5, 22, 12, 1, true);
+  const beamMat = new THREE.MeshBasicNodeMaterial({
+    color: 0xe0f2fe, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide
+  });
+  const searchlight = new THREE.Mesh(beamGeo, beamMat);
+  searchlight.position.set(0, -10.5, 2.6);
+  searchlight.rotation.x = 0.16;
+
+  g.add(redLight, blueLight, tailBeacon, searchlight);
+  return { group: g, redLight, blueLight, redMat, blueMat, rotor, tailRotor };
 }
 
 export class PoliceSystem {
@@ -321,6 +380,7 @@ export class PoliceSystem {
       redMat: visual.redMat,
       blueMat: visual.blueMat,
       rotor: visual.rotor || null,
+      tailRotor: visual.tailRotor || null,
       wake: visual.wake || null,
       phase: Math.random() * Math.PI * 2,
       x: sx, y: sy, z: sz,
@@ -407,7 +467,8 @@ export class PoliceSystem {
       // Siren lights flash alternating red/blue
       u.redMat.color.setHex(flash ? 0xff1e38 : 0x33080e);
       u.blueMat.color.setHex(flash ? 0x081a38 : 0x2299ff);
-      if (u.rotor) u.rotor.rotation.y += dt * 26;
+      if (u.rotor) u.rotor.rotation.y += dt * MAIN_ROTOR.rate;
+      if (u.tailRotor) u.tailRotor.rotation.x += dt * TAIL_ROTOR.rate;
 
       // Despawn very far stragglers
       if (dH > 420) {
