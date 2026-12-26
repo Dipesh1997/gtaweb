@@ -735,6 +735,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       propsDamage.repairCar();
       controllerManager.setMode('car');
       onSelectMode?.('car');
+      cameraSystem.resetForTeleport();
       police.addHeat(v.isPolice ? 1.4 : hj.target.isBus ? 1.1 : 0.75);
       showToast(hj.target.isBus ? '🚌 BUS HIJACKED! +★' : v.isPolice ? '🚓 POLICE CAR STOLEN! +★★' : '🚗 VEHICLE STOLEN! +★', '#ff5a1a', 1900);
     } else if (hj.target.type === 'police') {
@@ -752,6 +753,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       propsDamage.repairCar();
       controllerManager.setMode('car');
       onSelectMode?.('car');
+      cameraSystem.resetForTeleport();
       police.addHeat(1.4);
       showToast('🚓 POLICE CAR STOLEN! +★★', '#ff5a1a', 1900);
     }

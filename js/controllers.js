@@ -654,9 +654,9 @@ class ThirdPersonControllerManager {
       for (const [k, grp] of customCarSlots.entries()) grp.visible = (k === key);
       if (carEntityRef) {
         if (key === 'nyc-bus') {
-          carEntityRef.chaseDistance = 14.5;
-          carEntityRef.chaseHeight = 6.2;
-          carEntityRef.cameraTargetOffset.y = 1.9;
+          carEntityRef.chaseDistance = 17.0;
+          carEntityRef.chaseHeight = 7.4;
+          carEntityRef.cameraTargetOffset.y = 1.6;
         } else {
           carEntityRef.chaseDistance = 5.5;
           carEntityRef.chaseHeight = 2.12;

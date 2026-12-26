@@ -222,8 +222,11 @@ class CameraSystem {
 
     switch (this.activePresetId) {
       case 'chase': {
-        const dist = entity.chaseDistance * this.zoomMultiplier;
-        const height = entity.chaseHeight * this.zoomMultiplier + Math.sin(this.orbitPitchOffset) * dist * 0.85;
+        const isBus = entity.type === 'car' && entity.getActiveModelKey?.() === 'nyc-bus';
+        const baseDist = isBus ? 17.0 : entity.chaseDistance;
+        const baseHeight = isBus ? 7.4 : entity.chaseHeight;
+        const dist = baseDist * this.zoomMultiplier;
+        const height = baseHeight * this.zoomMultiplier + Math.sin(this.orbitPitchOffset) * dist * 0.85;
         const horizDist = Math.cos(this.orbitPitchOffset) * dist;
 
         desiredPos.set(
@@ -232,21 +235,22 @@ class CameraSystem {
           entity.position.z - Math.cos(totalYaw) * horizDist
         );
 
-        // Looks past the entity along the camera's own orbit direction, so dragging the camera around keeps the
-        // entity centred (without a drag that is straight ahead of it)
-        const lookUpBias = (entity.type === 'helicopter' || entity.type === 'ironman') ? 0.45 : (entity.type === 'car' ? 0.52 : entity.type === 'boat' ? 1.15 : 0.78);
+        // For the long 10.6m bus, aim slightly higher & further ahead so ~90% of the bus AND wide road ahead are visible!
+        const lookAhead = isBus ? 10.5 : 5.2;
+        const lookUpBias = (entity.type === 'helicopter' || entity.type === 'ironman') ? 0.45 : isBus ? 0.1 : (entity.type === 'car' ? 0.52 : entity.type === 'boat' ? 1.15 : 0.78);
         desiredLook.set(
-          entity.position.x + Math.sin(totalYaw) * 5.2,
-          entity.position.y + entity.cameraTargetOffset.y + lookUpBias,
-          entity.position.z + Math.cos(totalYaw) * 5.2
+          entity.position.x + Math.sin(totalYaw) * lookAhead,
+          entity.position.y + (isBus ? 1.5 : entity.cameraTargetOffset.y) + lookUpBias,
+          entity.position.z + Math.cos(totalYaw) * lookAhead
         );
         break;
       }
 
       case 'action': {
-        const sideOffset = entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95);
-        const backDist = entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8);
-        const lowY = entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
+        const isBus = entity.type === 'car' && entity.getActiveModelKey?.() === 'nyc-bus';
+        const sideOffset = isBus ? 4.8 : entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95);
+        const backDist = isBus ? 12.0 : entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8);
+        const lowY = isBus ? entity.position.y + 4.2 : entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
 
         desiredPos.set(
           entity.position.x - Math.sin(entity.heading) * backDist + Math.cos(entity.heading) * sideOffset,
@@ -254,9 +258,9 @@ class CameraSystem {
           entity.position.z - Math.cos(entity.heading) * backDist - Math.sin(entity.heading) * sideOffset
         );
         desiredLook.set(
-          entity.position.x + Math.sin(entity.heading) * 3.2,
-          entity.position.y + 1.05,
-          entity.position.z + Math.cos(entity.heading) * 3.2
+          entity.position.x + Math.sin(entity.heading) * (isBus ? 8.5 : 3.2),
+          entity.position.y + (isBus ? 1.6 : 1.05),
+          entity.position.z + Math.cos(entity.heading) * (isBus ? 8.5 : 3.2)
         );
         break;
       }
