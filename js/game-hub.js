@@ -49,6 +49,11 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     onShake: (amt) => cameraSystem.addShake(amt),
     onHeat: (h) => police.addHeat(h),
     getPoliceTargets: () => police.getTargets(),
+    getTrafficTargets: () => ({
+      cars: trafficSystem?.cars,
+      buses: trafficSystem?.buses,
+      peds: trafficSystem?.peds
+    }),
     onHitPolice: (u, dmg, origin) => police.damageUnit(u, dmg, origin),
     onBlastCars: (pt, r, dmg) => {
       // Shove player car slightly if standing right on a huge blast
@@ -58,11 +63,10 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
         cameraSystem.addShake(0.6);
         propsDamage?.damageCarHood(0.32, 'blast');
       }
-      void trafficSystem;
     },
-    onBlastArea: (pt, r) => {
-      propsDamage?.blastArea(pt, r);
-      beachRef?.damageNear?.(pt, r, 120);
+    onBlastArea: (pt, r, dmg) => {
+      propsDamage?.blastArea(pt, r, dmg || 100);
+      beachRef?.damageNear?.(pt, r, dmg || 120);
     }
   });
 
@@ -112,6 +116,9 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     onShake: (amt) => cameraSystem.addShake(amt),
     onCrime: (type) => {
       if (type === 'npc') missions.addCash(0);
+    },
+    onVehicleWrecked: ({ reward }) => {
+      missions.addCash(reward || 250);
     },
     onVehicleExploded: (mode) => {
       controllerManager.exitActiveVehicle();
@@ -349,50 +356,80 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     tapAimPing.classList.add('animate');
   }
 
-  // Screen-space & ray-cone approximate lock so firing near revolving police hits reliably!
+  // Screen-space & ray-cone approximate lock: prioritizes revolving Police, then nearest Bus/Van/Car/NPC!
   const _projV = new THREE.Vector3();
-  function findNearestApproxPolice(origin, dir, maxDist, screenPt = null) {
-    const units = police.getTargets();
-    if (!units || !units.length) return null;
+  function findNearestApproxTarget(origin, dir, maxDist, screenPt = null) {
     const cam = cameraSystem.camera;
     const rect = cam && document.getElementById('canvas-container')?.getBoundingClientRect();
     const w = rect?.width || window.innerWidth;
     const h = rect?.height || window.innerHeight;
     const refX = screenPt ? screenPt.x : w * 0.5;
     const refY = screenPt ? screenPt.y : h * 0.46;
-    const maxPxAir = screenPt ? 140 : 105;
-    const maxPxGround = screenPt ? 110 : 88;
-    const maxCosAir = Math.cos(THREE.MathUtils.degToRad(screenPt ? 20 : 16));
-    const maxCosGround = Math.cos(THREE.MathUtils.degToRad(screenPt ? 16 : 12));
 
-    let best = null;
-    let bestScore = Infinity;
-    for (let i = 0; i < units.length; i++) {
-      const u = units[i];
-      if (!u.alive) continue;
-      const uy = u.y + (u.air ? 1.5 : 1.1);
-      const dx = u.x - origin.x, dy = uy - origin.y, dz = u.z - origin.z;
+    const scoreCandidate = (tx, ty, tz, maxPx, maxDeg) => {
+      const dx = tx - origin.x, dy = ty - origin.y, dz = tz - origin.z;
       const dist = Math.hypot(dx, dy, dz);
-      if (dist > maxDist + 24 || dist < 1.0) continue;
+      if (dist > maxDist + 24 || dist < 1.0) return Infinity;
       const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
-      if (dot < 0.25) continue; // strictly in front of camera
-
+      if (dot < 0.25) return Infinity;
       let pxDist = Infinity;
       if (cam) {
-        _projV.set(u.x, uy, u.z).project(cam);
+        _projV.set(tx, ty, tz).project(cam);
         if (_projV.z >= -1 && _projV.z <= 1) {
           const sx = (_projV.x * 0.5 + 0.5) * w + (rect?.left || 0);
           const sy = (-_projV.y * 0.5 + 0.5) * h + (rect?.top || 0);
           pxDist = Math.hypot(sx - refX, sy - refY);
         }
       }
-      const inScreen = pxDist <= (u.air ? maxPxAir : maxPxGround);
-      const inCone = dot >= (u.air ? maxCosAir : maxCosGround);
-      if (!inScreen && !inCone) continue;
-      const score = (Number.isFinite(pxDist) ? pxDist : (1 - dot) * 400) + dist * 0.12;
-      if (score < bestScore) {
-        bestScore = score;
-        best = u;
+      const inScreen = pxDist <= maxPx;
+      const inCone = dot >= Math.cos(THREE.MathUtils.degToRad(maxDeg));
+      if (!inScreen && !inCone) return Infinity;
+      return (Number.isFinite(pxDist) ? pxDist : (1 - dot) * 400) + dist * 0.12;
+    };
+
+    // 1. Priority: revolving Police units (choppers, cruisers, patrol boats)
+    const units = police.getTargets();
+    let best = null;
+    let bestScore = Infinity;
+    if (units) {
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u.alive) continue;
+        const uy = u.y + (u.air ? 1.5 : 1.1);
+        const s = scoreCandidate(u.x, uy, u.z, screenPt ? (u.air ? 140 : 110) : (u.air ? 105 : 88), screenPt ? (u.air ? 20 : 16) : (u.air ? 16 : 12));
+        if (s < bestScore) {
+          bestScore = s;
+          best = { kind: 'police', unit: u, point: new THREE.Vector3(u.x, uy, u.z) };
+        }
+      }
+    }
+    if (best) return best;
+
+    // 2. Fallback: nearest Bus, Van, Car, or Street NPC near cursor/reticle!
+    const lists = [trafficSystem?.buses, trafficSystem?.cars];
+    for (const list of lists) {
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const v = list[i];
+        if (!v || !v.edge || v.x > 90000) continue;
+        const vy = v.bus ? 1.8 : 1.1;
+        const s = scoreCandidate(v.x, vy, v.z, screenPt ? (v.bus ? 95 : 75) : (v.bus ? 75 : 58), screenPt ? 12 : 9);
+        if (s < bestScore) {
+          bestScore = s;
+          best = { kind: 'traffic', vehicle: v, point: new THREE.Vector3(v.x, vy, v.z) };
+        }
+      }
+    }
+    const peds = trafficSystem?.peds;
+    if (peds) {
+      for (let i = 0; i < peds.length; i++) {
+        const ped = peds[i];
+        if (!ped || !ped.placed || ped._killed) continue;
+        const s = scoreCandidate(ped.x, 1.05, ped.z, screenPt ? 56 : 42, screenPt ? 8 : 6);
+        if (s < bestScore) {
+          bestScore = s;
+          best = { kind: 'ped', ped, point: new THREE.Vector3(ped.x, 1.05, ped.z) };
+        }
       }
     }
     return best;
@@ -1132,15 +1169,16 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     const { origin, dir } = screenPt
       ? cameraSystem.getAimRayAtScreen(screenPt.x, screenPt.y)
       : cameraSystem.getAimRay();
-    const lockUnit = findNearestApproxPolice(origin, dir, w.range, screenPt);
-    const aimHit = lockUnit ? null : destruction.raycast(origin, dir, w.range);
-    const targetPt = lockUnit
-      ? new THREE.Vector3(lockUnit.x, lockUnit.y + (lockUnit.air ? 1.5 : 1.1), lockUnit.z)
+    const lockTarget = findNearestApproxTarget(origin, dir, w.range, screenPt);
+    const lockUnit = lockTarget?.kind === 'police' ? lockTarget.unit : null;
+    const aimHit = lockTarget ? null : destruction.raycast(origin, dir, w.range);
+    const targetPt = lockTarget
+      ? lockTarget.point
       : (aimHit ? aimHit.point : new THREE.Vector3().copy(origin).addScaledVector(dir, w.range));
     const shootDir = new THREE.Vector3().subVectors(targetPt, muzzle).normalize();
 
     if (screenPt) {
-      showTapPing(screenPt.x, screenPt.y, !!lockUnit);
+      showTapPing(screenPt.x, screenPt.y, !!lockTarget);
     }
 
     if (w.instant) {
@@ -1153,7 +1191,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
           d.z += (Math.random() - 0.5) * w.spread;
           d.normalize();
         }
-        if (lockUnit && (i === 0 || !w.spread)) {
+        if (lockTarget && (i === 0 || !w.spread)) {
           destruction.spawnBeam(muzzle, targetPt, w.color, w.beam ? 0.42 : w.id === 'shotgun' ? 0.09 : 0.12, w.beam ? 0.16 : 0.10);
           destruction.detonate(targetPt, new THREE.Vector3(0, 1, 0), w, null);
           reticleEl.classList.add('hit-flash');

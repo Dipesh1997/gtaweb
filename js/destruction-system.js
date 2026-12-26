@@ -388,7 +388,7 @@ export class DestructionSystem {
       for (const p of police) {
         if (!p.alive) continue;
         const r = p.radius || 2.4;
-        const dx = p.x - origin.x, dy = (p.y + 1.1) - origin.y, dz = p.z - origin.z;
+        const dx = p.x - origin.x, dy = (p.y + (p.air ? 1.5 : 1.1)) - origin.y, dz = p.z - origin.z;
         const proj = dx * dir.x + dy * dir.y + dz * dir.z;
         if (proj < 0 || proj > bestDist) continue;
         const dSq = (dx * dx + dy * dy + dz * dz) - proj * proj;
@@ -404,6 +404,57 @@ export class DestructionSystem {
               unit: p
             };
           }
+        }
+      }
+    }
+
+    // 4. Traffic buses, vans, cars & street NPCs (so bullets/beams/rockets HIT them directly instead of passing through!)
+    const traffic = this.hooks.getTrafficTargets ? this.hooks.getTrafficTargets() : null;
+    if (traffic) {
+      const testSphere = (sx, sy, sz, r, type, ref) => {
+        const dx = sx - origin.x, dy = sy - origin.y, dz = sz - origin.z;
+        const proj = dx * dir.x + dy * dir.y + dz * dir.z;
+        if (proj < 0 || proj > bestDist) return;
+        const dSq = (dx * dx + dy * dy + dz * dz) - proj * proj;
+        if (dSq <= r * r) {
+          const hitD = Math.max(0, proj - Math.sqrt(r * r - dSq));
+          if (hitD < bestDist) {
+            bestDist = hitD;
+            bestHit = {
+              point: new THREE.Vector3(origin.x + dir.x * hitD, origin.y + dir.y * hitD, origin.z + dir.z * hitD),
+              normal: new THREE.Vector3(0, 1, 0),
+              dist: hitD,
+              type,
+              ref
+            };
+          }
+        }
+      };
+      const buses = traffic.buses;
+      if (buses) {
+        for (let i = 0; i < buses.length; i++) {
+          const v = buses[i];
+          if (!v || !v.edge || v.x > 90000) continue;
+          const sy = Math.sin(v.yaw || 0) * 2.7, cz = Math.cos(v.yaw || 0) * 2.7;
+          testSphere(v.x + sy, 1.8, v.z + cz, 2.7, 'traffic', v);
+          testSphere(v.x - sy, 1.8, v.z - cz, 2.7, 'traffic', v);
+        }
+      }
+      const cars = traffic.cars;
+      if (cars) {
+        for (let i = 0; i < cars.length; i++) {
+          const v = cars[i];
+          if (!v || !v.edge || v.x > 90000) continue;
+          const big = v.bodyType === 'van' || v.bodyType === 'pickup' || v.bodyType === 'suv' || v.bodyType === 'minivan';
+          testSphere(v.x, big ? 1.25 : 1.0, v.z, big ? 2.65 : 2.25, 'traffic', v);
+        }
+      }
+      const peds = traffic.peds;
+      if (peds) {
+        for (let i = 0; i < peds.length; i++) {
+          const ped = peds[i];
+          if (!ped || !ped.placed || ped._killed) continue;
+          testSphere(ped.x, 1.05, ped.z, 1.1, 'ped', ped);
         }
       }
     }
@@ -665,9 +716,9 @@ export class DestructionSystem {
       }
     }
 
-    // 6. Push/wreck nearby traffic cars visually via hook & destroy lamps/trees/NPCs in blast radius!
+    // 6. Push/wreck nearby traffic cars visually via hook & destroy lamps/trees/buses/vans/cars/NPCs in blast radius!
     this.hooks.onBlastCars?.(point, r, weapon.damage);
-    this.hooks.onBlastArea?.(point, r);
+    this.hooks.onBlastArea?.(point, r, weapon.damage || 100);
   }
 
   // Collapse building geometry in-place inside its merged chunk + open its collision!

@@ -29,7 +29,7 @@ function hideInstancedProp(mesh, origIdx) {
 }
 
 export class PropsAndDamageSystem {
-  constructor(scene, { controllerManager, streetDetails, trafficSystem, destructionSystem, policeSystem, onToast, onShake, onCrime, onVehicleExploded }) {
+  constructor(scene, { controllerManager, streetDetails, trafficSystem, destructionSystem, policeSystem, onToast, onShake, onCrime, onVehicleExploded, onVehicleWrecked }) {
     this.scene = scene;
     this.controller = controllerManager;
     this.streetDetails = streetDetails;
@@ -40,6 +40,7 @@ export class PropsAndDamageSystem {
     this.onShake = onShake;
     this.onCrime = onCrime;
     this.onVehicleExploded = onVehicleExploded;
+    this.onVehicleWrecked = onVehicleWrecked;
 
     this.group = new THREE.Group();
     this.group.name = 'PropsAndDamage';
@@ -247,8 +248,56 @@ export class PropsAndDamageSystem {
     this.onCrime?.('prop', prop);
   }
 
-  // Called by destruction-system on explosions
-  blastArea(point, radius) {
+  damageTrafficVehicle(tv, dmgRatio, sourcePt = null, silent = false) {
+    if (!tv || !tv.edge || tv.x > 90000) return false;
+    tv._hitDamage = (tv._hitDamage || 0) + dmgRatio;
+    tv._smokeTimer = 0;
+    this.damagedTrafficCars.add(tv);
+
+    const hitX = tv.x, hitZ = tv.z;
+    if (!tv._wreckedSmokeOnce) {
+      tv._wreckedSmokeOnce = true;
+      this.destruction.spawnSmoke(hitX, tv.bus ? 2.2 : 1.15, hitZ, tv.bus ? 2.0 : 1.25, tv.bus ? 5.2 : 3.6, 0x9ca3af, 1.0, 3.0);
+    }
+    this.destruction.spawnSparks(new THREE.Vector3(hitX, tv.bus ? 1.8 : 1.0, hitZ), new THREE.Vector3(0, 1, 0), tv.bus ? 12 : 8, 0xffd166, 15);
+    tv.speed = Math.max(0, (tv.speed || 0) * 0.35);
+
+    if (tv._hitDamage >= 1.0) {
+      const isBus = !!tv.bus;
+      const isVan = !isBus && (tv.bodyType === 'van' || tv.bodyType === 'pickup' || tv.bodyType === 'minivan');
+      this.destruction.spawnFireball(new THREE.Vector3(hitX, isBus ? 2.2 : 1.2, hitZ), isBus ? 12.5 : isVan ? 9.5 : 8.5, 0xff5a12, isBus ? 0.85 : 0.65);
+      this.destruction.spawnShockwave(new THREE.Vector3(hitX, 0.9, hitZ), isBus ? 18 : 13, 0xffaa44, 0.52);
+      this.destruction.spawnRubble(new THREE.Vector3(hitX, isBus ? 1.8 : 1.0, hitZ), new THREE.Vector3(0, 1, 0), isBus ? 9 : 6, 1.25, isBus ? 1.05 : 0.78);
+      this.destruction.spawnSmoke(hitX, isBus ? 2.6 : 1.4, hitZ, isBus ? 4.0 : 2.6, isBus ? 14 : 9, 0x262220, 2.4, 6.5);
+      this.damagedTrafficCars.delete(tv);
+      tv.edge = null;
+      tv.speed = 0;
+      tv.x = 99999;
+      tv.z = 99999;
+      tv._hitDamage = 0;
+      tv._wreckedSmokeOnce = false;
+      this.police.addHeat(isBus ? 0.95 : 0.65);
+      const reward = isBus ? 600 : isVan ? 350 : 250;
+      this.onVehicleWrecked?.({ isBus, isVan, bodyType: tv.bodyType, reward, x: hitX, z: hitZ });
+      if (!silent) {
+        const label = isBus ? `🚌 BUS DESTROYED! +$${reward}` : isVan ? `🚐 VAN DESTROYED! +$${reward}` : `💥 VEHICLE WRECKED! +$${reward}`;
+        this.onToast?.(label, '#ff5a1a', 1750);
+      }
+      return true;
+    }
+    void sourcePt;
+    if (!silent) {
+      if (tv._hitDamage >= 0.55) {
+        this.onToast?.(tv.bus ? '🔥 BUS ON FIRE!' : tv.bodyType === 'van' ? '🔥 VAN ON FIRE!' : '🔥 CAR ON FIRE!', '#ff7828', 1200);
+      } else {
+        this.onToast?.(tv.bus ? '💨 BUS DAMAGED!' : tv.bodyType === 'van' ? '💨 VAN DAMAGED!' : '💨 CAR DAMAGED & SMOKING!', '#fde047', 1100);
+      }
+    }
+    return false;
+  }
+
+  // Called by destruction-system on explosions — destroys props, NPCs, BUSES, VANS & CARS!
+  blastArea(point, radius, damage = 100) {
     const ix0 = Math.floor((point.x - radius) / CELL), ix1 = Math.floor((point.x + radius) / CELL);
     const iz0 = Math.floor((point.z - radius) / CELL), iz1 = Math.floor((point.z + radius) / CELL);
     for (let ix = ix0; ix <= ix1; ix++) {
@@ -266,18 +315,53 @@ export class PropsAndDamageSystem {
         }
       }
     }
+
+    // Damage/blow up nearby BUSES, VANS, SUVs, PICKUPS, MINIVANS, TAXIS & SEDANS!
+    const trafficLists = [this.traffic?.buses, this.traffic?.cars];
+    let wreckedHere = 0;
+    let lastWreckMsg = null;
+    for (const list of trafficLists) {
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const tv = list[i];
+        if (!tv || !tv.edge || tv.x > 90000) continue;
+        const maxBlastH = radius + (tv.bus ? 10 : 7);
+        if (Math.abs(point.y - (tv.bus ? 1.8 : 1.0)) > maxBlastH) continue;
+        const pad = tv.bus ? 6.5 : (tv.bodyType === 'van' || tv.bodyType === 'pickup' || tv.bodyType === 'suv' || tv.bodyType === 'minivan') ? 4.4 : 3.8;
+        const d = Math.hypot(tv.x - point.x, tv.z - point.z);
+        if (d <= radius + pad) {
+          const falloff = Math.max(0.45, 1 - d / (radius + pad + 2));
+          const hp = tv.bus ? 145 : (tv.bodyType === 'van' || tv.bodyType === 'pickup') ? 85 : 70;
+          const ratio = Math.min(1.5, (damage * falloff) / hp);
+          const wrecked = this.damageTrafficVehicle(tv, ratio, point, true);
+          if (wrecked) {
+            wreckedHere++;
+            lastWreckMsg = tv.bus ? 'BUS' : (tv.bodyType === 'van' ? 'VAN' : 'VEHICLE');
+          }
+        }
+      }
+    }
+    if (wreckedHere > 0) {
+      this.onToast?.(
+        wreckedHere === 1 ? `💥 ${lastWreckMsg} DESTROYED! +★` : `💥 ${wreckedHere} VEHICLES BLOWN UP! +★`,
+        '#ff5a1a',
+        1800
+      );
+    }
+
     // Check NPCs inside weapon blast radius!
     const peds = this.traffic?.peds;
-    if (peds && this.traffic?.killPed) {
+    if (peds && this.traffic?.killPed && Math.abs(point.y - 1.0) <= radius + 6.5) {
       let killedHere = 0;
+      const npcReach = Math.max(3.2, radius + 1.5);
       for (let i = 0; i < peds.length; i++) {
         const ped = peds[i];
         if (!ped.placed || ped._killed) continue;
         const dx = ped.x - point.x, dz = ped.z - point.z;
         const d = Math.hypot(dx, dz);
-        if (d <= Math.max(2.6, radius)) {
+        if (d <= npcReach) {
           const nx = dx / (d || 1), nz = dz / (d || 1);
-          if (this.traffic.killPed(ped, nx * 22, nz * 22)) {
+          if (this.traffic.killPed(ped, nx * 24, nz * 24)) {
             this.recordNpcKill(ped.x, ped.z);
             killedHere++;
           }
