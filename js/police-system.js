@@ -275,6 +275,8 @@ export class PoliceSystem {
 
     this.units = [];
     this.destroyedCount = 0;
+    this.escapeCount = 0; // first 30 escapes: slower tactical police + kill-squad-to-escape!
+    this.squadCleared = false;
     loadPoliceCarGLB();
     loadPoliceBoatGLB();
   }
@@ -287,11 +289,13 @@ export class PoliceSystem {
       this.stars = nextStars;
       this.evadeTimer = 0;
       this.isEscaping = false;
+      this.squadCleared = false;
       if (wasClean && this.units.length === 0) {
         this.policeDispatched = false;
         this.dispatchTimer = POLICE_DISPATCH_DELAY;
       }
     } else if (this.stars > 0 && amount >= 0.4) {
+      this.squadCleared = false;
       this.evadeTimer = Math.max(0, this.evadeTimer - 1.5);
     }
   }
@@ -305,12 +309,14 @@ export class PoliceSystem {
     this.policeDispatched = false;
     this.isEscaping = false;
     this.isTackling = false;
+    this.squadCleared = false;
     this.struggleTimer = 0;
     this.struggleRemaining = TACKLE_STRUGGLE_DURATION;
     this._tackleHapticCooldown = 0;
     for (const u of this.units) u.mesh.removeFromParent();
     this.units.length = 0;
     if (awardBonus && oldStars > 0) {
+      this.escapeCount++;
       this.hooks.onEvaded?.(oldStars);
     }
   }
@@ -331,7 +337,15 @@ export class PoliceSystem {
       this.destruction.spawnRubble(pos, new THREE.Vector3(0, 1, 0), 5, 1.2, 0.8);
       this.destruction.spawnSmoke(unit.x, unit.y + 1.5, unit.z, 3.5, 12, 0x2b2624, 2.2, 6);
       unit.mesh.removeFromParent();
-      this.addHeat(0.45);
+      const remaining = this.units.filter((x) => x.alive).length;
+      if (remaining === 0 && this.escapeCount < 30) {
+        // Wiped out the pursuing police squad — let player escape cleanly without endless instant respawn!
+        this.squadCleared = true;
+        this.isEscaping = true;
+        this.evadeTimer = Math.max(this.evadeTimer, ESCAPE_TIME_BASE * 0.55);
+      } else if (this.escapeCount >= 30) {
+        this.addHeat(0.45);
+      }
       this.hooks.onUnitDestroyed?.(unit);
     } else if (blastOrigin) {
       const dx = unit.x - blastOrigin.x, dz = unit.z - blastOrigin.z;
@@ -435,13 +449,13 @@ export class PoliceSystem {
       }
     }
 
-    // Spawn units up to wanted cap
+    // Spawn units up to wanted cap (skip respawning if player just wiped out the squad!)
     this.spawnCooldown -= dt;
     const targetCount = Math.min(GFX.maxPolice, 1 + this.stars);
-    if (this.spawnCooldown <= 0 && this.units.length < targetCount && !this.isEscaping) {
+    if (this.spawnCooldown <= 0 && this.units.length < targetCount && !this.isEscaping && !this.squadCleared) {
       const wantAir = this.stars >= 3 && (playerPos.y > 18 || Math.random() < 0.35);
       this.spawnUnit(playerPos, wantAir);
-      this.spawnCooldown = Math.max(1.8, 4.2 - this.stars * 0.45);
+      this.spawnCooldown = Math.max(2.2, (this.escapeCount < 30 ? 5.6 : 4.2) - this.stars * 0.4);
     }
 
     // Update each active unit
@@ -532,9 +546,11 @@ export class PoliceSystem {
         return false;
       };
 
+      // Keep police slower during the player's first 30 escapes so you can fight, destroy them, and escape!
+      const noviceScale = this.escapeCount < 30 ? 0.56 : 1.0;
       const desiredSpeed = (u.air
         ? Math.min(44, 24 + this.stars * 4)
-        : Math.min(34, 15 + this.stars * 3.8)) * speedMul;
+        : Math.min(34, 15 + this.stars * 3.8)) * speedMul * noviceScale;
 
       let targetHeading = Math.atan2(steerX, steerZ);
 
