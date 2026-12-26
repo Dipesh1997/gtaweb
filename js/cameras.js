@@ -56,6 +56,8 @@ class CameraSystem {
     this._desiredLook = new THREE.Vector3();
     this._aimOrigin = new THREE.Vector3();
     this._aimDir = new THREE.Vector3();
+    this._raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
 
     this.bindPointerControls();
   }
@@ -414,6 +416,19 @@ class CameraSystem {
   getAimRay() {
     this._aimOrigin.copy(this.camera.position);
     this.camera.getWorldDirection(this._aimDir).normalize();
+    return { origin: this._aimOrigin, dir: this._aimDir };
+  }
+
+  // Exact ray through any screen pixel (mouse left-click / touch tap) — safe for WebGPU reversed-depth!
+  getAimRayAtScreen(clientX, clientY) {
+    const rect = this.domElement.getBoundingClientRect();
+    this._ndc.set(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -(((clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1)
+    );
+    this._raycaster.setFromCamera(this._ndc, this.camera);
+    this._aimOrigin.copy(this._raycaster.ray.origin);
+    this._aimDir.copy(this._raycaster.ray.direction).normalize();
     return { origin: this._aimOrigin, dir: this._aimDir };
   }
 }

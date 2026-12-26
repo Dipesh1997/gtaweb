@@ -426,7 +426,7 @@ export class DestructionSystem {
     b.maxAge = duration;
   }
 
-  spawnProjectile(from, dir, weapon) {
+  spawnProjectile(from, dir, weapon, lockUnit = null) {
     const mat = new THREE.MeshBasicNodeMaterial({ color: weapon.nuke ? 0xffe46b : weapon.color });
     const mesh = new THREE.Mesh(this.projGeo, mat);
     mesh.position.copy(from);
@@ -434,7 +434,7 @@ export class DestructionSystem {
     else if (weapon.id === 'rpg') mesh.scale.set(1.0, 1.0, 2.2);
     this.group.add(mesh);
     this.projectiles.push({
-      mesh, mat, weapon,
+      mesh, mat, weapon, lockUnit,
       x: from.x, y: from.y, z: from.z,
       vx: dir.x * weapon.speed,
       vy: dir.y * weapon.speed + (weapon.id === 'grenade' ? 6.5 : weapon.nuke ? 9.0 : 0),
@@ -651,14 +651,16 @@ export class DestructionSystem {
       this.hooks.onDamage?.(totalDamageDealt, collapsedNow);
     }
 
-    // 5. Damage police units inside blast radius
+    // 5. Damage police units inside generous approximate blast radius (air choppers get wider splash!)
     const police = this.hooks.getPoliceTargets ? this.hooks.getPoliceTargets() : null;
     if (police) {
       for (const p of police) {
         if (!p.alive) continue;
-        const d = Math.hypot(p.x - point.x, p.y - point.y, p.z - point.z);
-        if (d <= r + 4.5) {
-          this.hooks.onHitPolice?.(p, weapon.damage * Math.max(0.4, 1 - d / (r + 6)), point);
+        const py = p.y + (p.air ? 1.5 : 1.0);
+        const d = Math.hypot(p.x - point.x, py - point.y, p.z - point.z);
+        const splashPad = p.air ? 14.0 : 8.5;
+        if (d <= r + splashPad) {
+          this.hooks.onHitPolice?.(p, weapon.damage * Math.max(0.48, 1 - d / (r + splashPad + 2)), point);
         }
       }
     }
@@ -757,19 +759,50 @@ export class DestructionSystem {
   }
 
   update(dt, cameraPos) {
-    // 1. Projectiles
+    // 1. Projectiles (with gentle target homing + proximity airburst near revolving police!)
+    const activePolice = this.hooks.getPoliceTargets ? this.hooks.getPoliceTargets() : null;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.age += dt;
-      p.vy -= (p.weapon.gravity || 0) * dt;
+      // Gently home toward locked revolving police unit so rockets/grenades track smoothly in 3D
+      if (p.lockUnit && p.lockUnit.alive) {
+        const tx = p.lockUnit.x - p.x;
+        const ty = (p.lockUnit.y + (p.lockUnit.air ? 1.5 : 1.0)) - p.y;
+        const tz = p.lockUnit.z - p.z;
+        const td = Math.hypot(tx, ty, tz) || 1;
+        const spd = Math.hypot(p.vx, p.vy, p.vz) || p.weapon.speed;
+        const steer = Math.min(1, dt * (p.weapon.id === 'rpg' ? 6.5 : 4.2));
+        p.vx += ((tx / td) * spd - p.vx) * steer;
+        p.vy += ((ty / td) * spd - p.vy) * steer;
+        p.vz += ((tz / td) * spd - p.vz) * steer;
+      } else {
+        p.vy -= (p.weapon.gravity || 0) * dt;
+      }
       const stepX = p.vx * dt, stepY = p.vy * dt, stepZ = p.vz * dt;
       const stepLen = Math.hypot(stepX, stepY, stepZ);
       const origin = this._tmpV.set(p.x, p.y, p.z);
       const dir = new THREE.Vector3(stepX / (stepLen || 1), stepY / (stepLen || 1), stepZ / (stepLen || 1));
 
-      const hit = this.raycast(origin, dir, stepLen + 0.5);
-      if (hit || p.age >= p.maxAge || p.y <= 0.25) {
-        const pt = hit ? hit.point : new THREE.Vector3(p.x, Math.max(0.25, p.y), p.z);
+      // Proximity airburst near any police unit (especially orbiting helicopters in open sky!)
+      let proxUnit = null;
+      if (activePolice) {
+        for (let k = 0; k < activePolice.length; k++) {
+          const u = activePolice[k];
+          if (!u.alive) continue;
+          const uy = u.y + (u.air ? 1.5 : 1.0);
+          const proxR = (u.air ? 11.5 : 7.0) + (p.weapon.nuke ? 12 : 0);
+          if (Math.hypot(p.x - u.x, p.y - uy, p.z - u.z) <= proxR) {
+            proxUnit = u;
+            break;
+          }
+        }
+      }
+
+      const hit = proxUnit ? null : this.raycast(origin, dir, stepLen + 0.5);
+      if (proxUnit || hit || p.age >= p.maxAge || p.y <= 0.25) {
+        const pt = proxUnit
+          ? new THREE.Vector3(proxUnit.x, proxUnit.y + (proxUnit.air ? 1.5 : 1.0), proxUnit.z)
+          : (hit ? hit.point : new THREE.Vector3(p.x, Math.max(0.25, p.y), p.z));
         const n = hit ? hit.normal : this._nVec.set(0, 1, 0);
         this.detonate(pt, n, p.weapon, hit?.building || null);
         p.mesh.removeFromParent();

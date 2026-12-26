@@ -17,6 +17,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   let fireHeld = false;
   let fireCooldown = 0;
   let toastTimer = null;
+  let tapToAimEnabled = false;
 
   // --- Toast Helper ---
   let toastEl = null;
@@ -136,6 +137,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
   hud.className = 'gta-hud';
   hud.innerHTML = `
     <div id="gta-reticle"></div>
+    <div id="tap-aim-ping"></div>
     <div id="gta-toast"></div>
     <div id="train-fade"></div>
 
@@ -218,6 +220,11 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       <button id="btn-reset-city" class="gta-pill-btn danger" type="button" title="Rebuild destroyed buildings">♻</button>
       <button id="btn-gfx-cycle" class="gta-pill-btn" type="button" title="Graphics preset">⚙ ${GFX.id.toUpperCase()}</button>
     </div>
+
+    <label id="tap-aim-toggle" title="Click left mouse or touch anywhere on screen to aim &amp; fire">
+      <input id="chk-tap-aim" type="checkbox" />
+      <span>🎯 Tap Aim &amp; Fire</span>
+    </label>
 
     <div id="gta-action-pad">
       <div class="gta-action-row">
@@ -314,6 +321,82 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
 
   toastEl = hud.querySelector('#gta-toast');
   const reticleEl = hud.querySelector('#gta-reticle');
+  const tapAimPing = hud.querySelector('#tap-aim-ping');
+  const tapAimWrap = hud.querySelector('#tap-aim-toggle');
+  const chkTapAim = hud.querySelector('#chk-tap-aim');
+
+  const setTapAim = (enabled) => {
+    tapToAimEnabled = !!enabled;
+    chkTapAim.checked = tapToAimEnabled;
+    tapAimWrap.classList.toggle('checked', tapToAimEnabled);
+    document.body.classList.toggle('tap-aim-active', tapToAimEnabled);
+    showToast(
+      tapToAimEnabled ? '🎯 TAP / LEFT-CLICK TO AIM & FIRE ON' : 'TAP AIM & FIRE OFF',
+      tapToAimEnabled ? '#4ade80' : '#94a3b8',
+      1500
+    );
+  };
+  chkTapAim.addEventListener('change', (e) => setTapAim(e.target.checked));
+  tapAimWrap.addEventListener('pointerdown', (e) => e.stopPropagation());
+  tapAimWrap.addEventListener('click', (e) => e.stopPropagation());
+
+  function showTapPing(x, y, locked = false) {
+    tapAimPing.style.left = `${x}px`;
+    tapAimPing.style.top = `${y}px`;
+    tapAimPing.classList.toggle('locked', locked);
+    tapAimPing.classList.remove('animate');
+    void tapAimPing.offsetWidth;
+    tapAimPing.classList.add('animate');
+  }
+
+  // Screen-space & ray-cone approximate lock so firing near revolving police hits reliably!
+  const _projV = new THREE.Vector3();
+  function findNearestApproxPolice(origin, dir, maxDist, screenPt = null) {
+    const units = police.getTargets();
+    if (!units || !units.length) return null;
+    const cam = cameraSystem.camera;
+    const rect = cam && document.getElementById('canvas-container')?.getBoundingClientRect();
+    const w = rect?.width || window.innerWidth;
+    const h = rect?.height || window.innerHeight;
+    const refX = screenPt ? screenPt.x : w * 0.5;
+    const refY = screenPt ? screenPt.y : h * 0.46;
+    const maxPxAir = screenPt ? 140 : 105;
+    const maxPxGround = screenPt ? 110 : 88;
+    const maxCosAir = Math.cos(THREE.MathUtils.degToRad(screenPt ? 20 : 16));
+    const maxCosGround = Math.cos(THREE.MathUtils.degToRad(screenPt ? 16 : 12));
+
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive) continue;
+      const uy = u.y + (u.air ? 1.5 : 1.1);
+      const dx = u.x - origin.x, dy = uy - origin.y, dz = u.z - origin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > maxDist + 24 || dist < 1.0) continue;
+      const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
+      if (dot < 0.25) continue; // strictly in front of camera
+
+      let pxDist = Infinity;
+      if (cam) {
+        _projV.set(u.x, uy, u.z).project(cam);
+        if (_projV.z >= -1 && _projV.z <= 1) {
+          const sx = (_projV.x * 0.5 + 0.5) * w + (rect?.left || 0);
+          const sy = (-_projV.y * 0.5 + 0.5) * h + (rect?.top || 0);
+          pxDist = Math.hypot(sx - refX, sy - refY);
+        }
+      }
+      const inScreen = pxDist <= (u.air ? maxPxAir : maxPxGround);
+      const inCone = dot >= (u.air ? maxCosAir : maxCosGround);
+      if (!inScreen && !inCone) continue;
+      const score = (Number.isFinite(pxDist) ? pxDist : (1 - dot) * 400) + dist * 0.12;
+      if (score < bestScore) {
+        bestScore = score;
+        best = u;
+      }
+    }
+    return best;
+  }
   const starsEls = [...hud.querySelectorAll('.gta-star')];
   const escapeBar = hud.querySelector('#gta-escape-bar');
   const cashEl = hud.querySelector('#gta-cash');
@@ -964,12 +1047,48 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       controllerManager.toggleIronManFlight();
       updateFlightUI();
     }
+    if (e.code === 'KeyT') setTapAim(!tapToAimEnabled);
     if (e.code === 'ShiftLeft') controllerManager.boosting = true;
   });
   window.addEventListener('keyup', (e) => {
     if (e.code === 'KeyF') fireHeld = false;
     if (e.code === 'ShiftLeft') controllerManager.boosting = false;
   });
+
+  // Tap / Left-Click anywhere on the 3D canvas to aim & fire when the checkmark is ON!
+  const canvasTapTracker = new Map();
+  const canTapFireEvent = (e) => {
+    if (!tapToAimEnabled) return false;
+    if (simulator.active || elevRiding || boardingActive || police.bustedActive) return false;
+    if (!garageModal.classList.contains('hidden') || !weaponsModal.classList.contains('hidden') || !creditsModal.classList.contains('hidden')) return false;
+    const fm = document.getElementById('fullmap-modal');
+    if (fm && !fm.classList.contains('hidden')) return false;
+    const t = e.target;
+    if (!t || (t.tagName !== 'CANVAS' && t.id !== 'canvas-container')) return false;
+    if (t.closest?.('#minimap-card, #fullmap-modal, .popover, .gta-hud, .hud')) return false;
+    return true;
+  };
+  window.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !canTapFireEvent(e)) return;
+    if (e.pointerType === 'mouse') {
+      // Desktop left-click fires instantly at cursor location!
+      fireNow({ x: e.clientX, y: e.clientY });
+    } else {
+      canvasTapTracker.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
+    }
+  }, { passive: true });
+  window.addEventListener('pointerup', (e) => {
+    const start = canvasTapTracker.get(e.pointerId);
+    if (!start) return;
+    canvasTapTracker.delete(e.pointerId);
+    if (!canTapFireEvent(e)) return;
+    const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    const dur = performance.now() - start.t;
+    if (moved < 24 && dur < 450) {
+      fireNow({ x: e.clientX, y: e.clientY });
+    }
+  }, { passive: true });
+  window.addEventListener('pointercancel', (e) => canvasTapTracker.delete(e.pointerId), { passive: true });
 
   // Android back button closes modals cleanly before minimizing app
   window.__onAndroidBack = () => {
@@ -1001,7 +1120,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     );
   }
 
-  function fireNow() {
+  function fireNow(screenPt = null) {
     if (fireCooldown > 0) return;
     const w = WEAPONS[activeWeaponIdx];
     fireCooldown = w.fireRate;
@@ -1010,10 +1129,19 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
     if (ent.type === 'ironman') ent.firingTimer = 0.25;
 
     const muzzle = getMuzzleWorld();
-    const { origin, dir } = cameraSystem.getAimRay();
-    const aimHit = destruction.raycast(origin, dir, w.range);
-    const targetPt = aimHit ? aimHit.point : new THREE.Vector3().copy(origin).addScaledVector(dir, w.range);
+    const { origin, dir } = screenPt
+      ? cameraSystem.getAimRayAtScreen(screenPt.x, screenPt.y)
+      : cameraSystem.getAimRay();
+    const lockUnit = findNearestApproxPolice(origin, dir, w.range, screenPt);
+    const aimHit = lockUnit ? null : destruction.raycast(origin, dir, w.range);
+    const targetPt = lockUnit
+      ? new THREE.Vector3(lockUnit.x, lockUnit.y + (lockUnit.air ? 1.5 : 1.1), lockUnit.z)
+      : (aimHit ? aimHit.point : new THREE.Vector3().copy(origin).addScaledVector(dir, w.range));
     const shootDir = new THREE.Vector3().subVectors(targetPt, muzzle).normalize();
+
+    if (screenPt) {
+      showTapPing(screenPt.x, screenPt.y, !!lockUnit);
+    }
 
     if (w.instant) {
       const pellets = w.pellets || 1;
@@ -1025,8 +1153,15 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
           d.z += (Math.random() - 0.5) * w.spread;
           d.normalize();
         }
+        if (lockUnit && (i === 0 || !w.spread)) {
+          destruction.spawnBeam(muzzle, targetPt, w.color, w.beam ? 0.42 : w.id === 'shotgun' ? 0.09 : 0.12, w.beam ? 0.16 : 0.10);
+          destruction.detonate(targetPt, new THREE.Vector3(0, 1, 0), w, null);
+          reticleEl.classList.add('hit-flash');
+          setTimeout(() => reticleEl.classList.remove('hit-flash'), 90);
+          continue;
+        }
         const hit = destruction.raycast(muzzle, d, w.range);
-        const beachHit = beachRef?.damageRay?.(muzzle, d, hit ? hit.distance || w.range : w.range, w.damage || 100);
+        const beachHit = beachRef?.damageRay?.(muzzle, d, hit ? hit.dist || w.range : w.range, w.damage || 100);
         const end = beachHit ? beachHit.point : (hit ? hit.point : new THREE.Vector3().copy(muzzle).addScaledVector(d, w.range));
         destruction.spawnBeam(muzzle, end, w.color, w.beam ? 0.42 : w.id === 'shotgun' ? 0.09 : 0.12, w.beam ? 0.16 : 0.10);
         if (beachHit || hit) {
@@ -1036,7 +1171,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
         }
       }
     } else {
-      destruction.spawnProjectile(muzzle, shootDir, w);
+      destruction.spawnProjectile(muzzle, shootDir, w, lockUnit);
       triggerHaptic(w.hapticMs * 0.4, 150);
     }
   }
@@ -1273,6 +1408,7 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
       });
       if (police.stars > 0) {
         escapeBar.classList.add('show');
+        tapAimWrap.classList.toggle('police-alert', police.units.length > 0 && !tapToAimEnabled);
         if (!police.policeDispatched && police.dispatchTimer > 0) {
           escapeBar.classList.remove('safe');
           escapeBar.textContent = `🚓 POLICE ARRIVING IN ${police.dispatchTimer.toFixed(1)}s`;
@@ -1289,7 +1425,9 @@ export function initGameHub({ scene, controllerManager, cameraSystem, allCollide
         }
       } else {
         escapeBar.classList.remove('show', 'safe');
+        tapAimWrap.classList.remove('police-alert');
       }
+      tapAimWrap.classList.toggle('hidden', !!simState || !!ride || !!elevState);
     }
   }
 

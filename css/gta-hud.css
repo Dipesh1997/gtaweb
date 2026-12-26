@@ -671,6 +671,82 @@
 .gta-pill-btn.weapons { border-color: rgba(56, 189, 248, 0.65); color: #7dd3fc; }
 .gta-pill-btn.danger { border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; }
 
+/* Tap / Left-Click to Aim & Fire Checkmark Toggle (glows when police are revolving!) */
+#tap-aim-toggle {
+  position: fixed;
+  top: 86px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(12, 16, 26, 0.88);
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 42;
+  user-select: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+#tap-aim-toggle input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #22c55e;
+  cursor: pointer;
+}
+#tap-aim-toggle.checked {
+  border-color: #22c55e;
+  background: rgba(6, 48, 30, 0.92);
+  color: #86efac;
+}
+#tap-aim-toggle.police-alert {
+  animation: policeAimPulse 0.85s infinite alternate;
+}
+@keyframes policeAimPulse {
+  from { border-color: #ef4444; box-shadow: 0 0 14px rgba(239, 68, 68, 0.7); }
+  to { border-color: #38bdf8; box-shadow: 0 0 14px rgba(56, 189, 248, 0.7); }
+}
+#tap-aim-toggle.hidden { display: none !important; }
+
+body.tap-aim-active #canvas-container,
+body.tap-aim-active #canvas-container canvas {
+  cursor: crosshair !important;
+}
+
+/* Visual tap/click cursor burst ring */
+#tap-aim-ping {
+  position: fixed;
+  left: -100px;
+  top: -100px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2.5px solid #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.9), inset 0 0 8px rgba(56, 189, 248, 0.4);
+  transform: translate(-50%, -50%) scale(0.5);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 39;
+}
+#tap-aim-ping.locked {
+  border-color: #ff453a;
+  box-shadow: 0 0 16px rgba(255, 69, 58, 0.95), inset 0 0 10px rgba(255, 190, 20, 0.55);
+}
+#tap-aim-ping.animate {
+  animation: tapPingOut 0.36s ease-out forwards;
+}
+@keyframes tapPingOut {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.55); }
+  60% { opacity: 0.95; transform: translate(-50%, -50%) scale(1.15); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.65); }
+}
+
 /* Right-Side Combat & Flight Thumb Controls */
 #gta-action-pad {
   position: fixed;
