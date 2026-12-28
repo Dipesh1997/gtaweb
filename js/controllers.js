@@ -1738,6 +1738,15 @@ class ThirdPersonControllerManager {
         firingTimer: 0,
         turnInput: 0
       });
+    } else if (this.activeMode === 'boat') {
+      const bt = this.entities.boat;
+      if (bt?.wake) {
+        const pulse = 0.88 + Math.sin(elapsed * 6.5) * 0.16;
+        bt.wake.scale.set(pulse, 1, pulse * 1.15);
+      }
+    }
+    if (this.entities.boat) {
+      this.entities.boat.mesh.visible = this.activeMode === 'boat';
     }
     this.poseCharacters(dt, this.getActiveEntity()?.position);
   }
